@@ -4,34 +4,36 @@ use std::{
     cell::RefCell,
     rc::Rc,
     sync::{atomic::AtomicBool, Arc},
-    time::Duration,
 };
 
-use chrono::{DateTime, Local, TimeDelta, Timelike};
+use chrono::{DateTime, Local, TimeDelta};
 use windows::{
     core::w,
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::{
-            Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE},
-            Gdi::{BeginPaint, EndPaint, HDC},
+            Dwm::DwmSetWindowAttribute,
+            Gdi::{
+                BeginPaint, EndPaint, GetDC, InvalidateRect, ReleaseDC, ScreenToClient,
+            },
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, InvalidateRect,
-                KillTimer, PostMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                SW_HIDE, SW_RESTORE, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SIZE,
-                WM_TIMER, WS_CHILD, WS_VISIBLE, WS_OVERLAPPEDWINDOW, GWLP_USERDATA, SET_WINDOW_POS_FLAGS,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, KillTimer, SetTimer,
+                SetWindowPos, ShowWindow, SW_HIDE,
+                SW_RESTORE, SET_WINDOW_POS_FLAGS, WM_CLOSE, WM_DESTROY,
+                WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+                WM_SIZE, WM_TIMER, WS_CHILD, WS_OVERLAPPEDWINDOW,
+                WS_VISIBLE,
             },
         },
     },
 };
 
 use crate::{
-    drawing::{wide, Align, Fonts, Painter},
+    drawing::{rect, Align, Fonts, Painter},
     measure::{DragTarget, MeasureOverlay, Measurement},
     model::{
         format_duration, format_rate, BatterySample, Theme, MAX_GAP, MIN_VIEW_SPAN, MIN_WINDOW,
@@ -183,8 +185,8 @@ impl GraphState {
 
     fn invalidate(&self) {
         unsafe {
-            InvalidateRect(self.canvas, None, true);
-            InvalidateRect(self.hwnd, None, true);
+            let _ = InvalidateRect(Some(self.canvas), None, true);
+            let _ = InvalidateRect(Some(self.hwnd), None, true);
         }
     }
 
@@ -328,8 +330,8 @@ impl GraphState {
 
     pub fn layout_buttons(&mut self) {
         let mut x = 8;
-        let mut painter = Painter {
-            hdc: unsafe { windows::Win32::Graphics::Gdi::GetDC(self.hwnd) },
+        let painter = Painter {
+            hdc: unsafe { GetDC(Some(self.hwnd)) },
             fonts: &self.fonts,
         };
         for (button, (label, _)) in self.buttons.iter_mut().zip(SPANS.iter()) {
@@ -338,7 +340,7 @@ impl GraphState {
             x += width + 6;
         }
         unsafe {
-            windows::Win32::Graphics::Gdi::ReleaseDC(self.hwnd, painter.hdc);
+            ReleaseDC(Some(self.hwnd), painter.hdc);
         }
     }
 
@@ -355,12 +357,12 @@ impl GraphState {
                 button.pressed = false;
             }
         }
-        unsafe { InvalidateRect(self.hwnd, None, true) };
+        unsafe { let _ = InvalidateRect(Some(self.hwnd), None, true) };
     }
 
     pub fn press_button(&mut self, index: usize) {
         self.buttons[index].pressed = true;
-        unsafe { InvalidateRect(self.hwnd, None, true) };
+        unsafe { let _ = InvalidateRect(Some(self.hwnd), None, true) };
     }
 
     pub fn release_button(&mut self, x: i32, y: i32) {
@@ -371,7 +373,7 @@ impl GraphState {
         if let Some(index) = clicked {
             self.set_view_span(SPANS[index].1);
         }
-        unsafe { InvalidateRect(self.hwnd, None, true) };
+        unsafe { let _ = InvalidateRect(Some(self.hwnd), None, true) };
     }
 
     // -----------------------------------------------------------------------
@@ -795,7 +797,7 @@ impl GraphState {
                 if time < self.view_start {
                     time = self.view_start;
                 }
-                if time.num_nanoseconds().unwrap_or(0) > self.overlay.right_time.num_nanoseconds().unwrap_or(0) - min_window {
+                if time.timestamp_nanos_opt().unwrap_or(0) > self.overlay.right_time.timestamp_nanos_opt().unwrap_or(0) - min_window {
                     time = self.overlay.right_time - MIN_WINDOW;
                 }
                 self.overlay.left_time = time;
@@ -804,21 +806,21 @@ impl GraphState {
                 if time > self.view_end {
                     time = self.view_end;
                 }
-                if time.num_nanoseconds().unwrap_or(0) < self.overlay.left_time.num_nanoseconds().unwrap_or(0) + min_window {
+                if time.timestamp_nanos_opt().unwrap_or(0) < self.overlay.left_time.timestamp_nanos_opt().unwrap_or(0) + min_window {
                     time = self.overlay.left_time + MIN_WINDOW;
                 }
                 self.overlay.right_time = time;
             }
             DragTarget::Region => {
                 let width = (self.overlay.right_time - self.overlay.left_time).num_nanoseconds().unwrap_or(0);
-                let mut new_left = time.num_nanoseconds().unwrap_or(0) - self.drag_anchor_ns;
-                if new_left < self.view_start.num_nanoseconds().unwrap_or(0) {
-                    new_left = self.view_start.num_nanoseconds().unwrap_or(0);
+                let mut new_left = time.timestamp_nanos_opt().unwrap_or(0) - self.drag_anchor_ns;
+                if new_left < self.view_start.timestamp_nanos_opt().unwrap_or(0) {
+                    new_left = self.view_start.timestamp_nanos_opt().unwrap_or(0);
                 }
-                if new_left + width > self.view_end.num_nanoseconds().unwrap_or(0) {
-                    new_left = self.view_end.num_nanoseconds().unwrap_or(0) - width;
+                if new_left + width > self.view_end.timestamp_nanos_opt().unwrap_or(0) {
+                    new_left = self.view_end.timestamp_nanos_opt().unwrap_or(0) - width;
                 }
-                self.overlay.left_time = self.view_start + TimeDelta::nanoseconds(new_left - self.view_start.num_nanoseconds().unwrap_or(0));
+                self.overlay.left_time = self.view_start + TimeDelta::nanoseconds(new_left - self.view_start.timestamp_nanos_opt().unwrap_or(0));
                 self.overlay.right_time = self.overlay.left_time + TimeDelta::nanoseconds(width);
             }
             DragTarget::None => {}
@@ -874,7 +876,7 @@ fn nearest<'a>(samples: &[&'a BatterySample], target: DateTime<Local>) -> Option
         .min_by_key(|sample| (sample.timestamp - target).num_nanoseconds().unwrap_or(i64::MAX).abs())
 }
 
-fn split_segments(samples: &[&BatterySample], split_by_power: bool) -> Vec<Vec<&BatterySample>> {
+fn split_segments<'a>(samples: &[&'a BatterySample], split_by_power: bool) -> Vec<Vec<&'a BatterySample>> {
     let mut result: Vec<Vec<&BatterySample>> = Vec::new();
     for sample in samples {
         let needs_gap = result
@@ -931,7 +933,7 @@ pub unsafe extern "system" fn graph_wndproc(
                     let painter = Painter { hdc, fonts: &graph.fonts };
                     graph.paint_form(&painter);
                 });
-                EndPaint(hwnd, &paint);
+                let _ = EndPaint(hwnd, &paint);
                 windows::Win32::Foundation::LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_ID => {
@@ -960,9 +962,9 @@ pub unsafe extern "system" fn graph_wndproc(
                         let _ = DestroyWindow(graph.canvas);
                     });
                     GRAPH.with(|slot| slot.borrow_mut().take());
-                    DestroyWindow(hwnd);
+                    let _ = DestroyWindow(hwnd);
                 } else {
-                    ShowWindow(hwnd, SW_HIDE);
+                    let _ = ShowWindow(hwnd, SW_HIDE);
                 }
                 windows::Win32::Foundation::LRESULT(0)
             }
@@ -990,14 +992,14 @@ pub unsafe extern "system" fn canvas_wndproc(
                     let painter = Painter { hdc, fonts: &graph.fonts };
                     graph.paint_canvas(&painter);
                 });
-                EndPaint(hwnd, &paint);
+                let _ = EndPaint(hwnd, &paint);
                 windows::Win32::Foundation::LRESULT(0)
             }
             WM_ERASEBKGND => windows::Win32::Foundation::LRESULT(1),
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) & 0xffff) as i16 as i32;
                 let mut point = POINT { x: x_of(lparam), y: y_of(lparam) };
-                windows::Win32::UI::WindowsAndMessaging::ScreenToClient(hwnd, &mut point);
+                let _ = ScreenToClient(hwnd, &mut point);
                 with_graph(|graph| graph.on_wheel(point.x, delta));
                 windows::Win32::Foundation::LRESULT(0)
             }
@@ -1030,9 +1032,9 @@ pub fn open_graph(state: &Rc<RefCell<GraphState>>) {
     GRAPH.with(|slot| *slot.borrow_mut() = Some(Rc::clone(state)));
     let state = state.borrow();
     unsafe {
-        ShowWindow(state.hwnd, SW_RESTORE);
+        let _ = ShowWindow(state.hwnd, SW_RESTORE);
         windows::Win32::UI::WindowsAndMessaging::BringWindowToTop(state.hwnd).ok();
-        windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(state.hwnd);
+        windows::Win32::UI::WindowsAndMessaging::let _ = SetForegroundWindow(state.hwnd);
     }
 }
 
@@ -1049,7 +1051,9 @@ pub fn create_graph_window(store: Arc<SampleStore>) -> windows::Win32::Foundatio
             620,
             None,
             None,
-            GetModuleHandleW(None).ok(),
+            GetModuleHandleW(None)
+                .ok()
+                .map(|module| windows::Win32::Foundation::HINSTANCE(module.0)),
             None,
         )
         .expect("create graph window");
@@ -1065,7 +1069,9 @@ pub fn create_graph_window(store: Arc<SampleStore>) -> windows::Win32::Foundatio
             0,
             Some(hwnd),
             None,
-            GetModuleHandleW(None).ok(),
+            GetModuleHandleW(None)
+                .ok()
+                .map(|module| windows::Win32::Foundation::HINSTANCE(module.0)),
             None,
         )
         .expect("create graph canvas");

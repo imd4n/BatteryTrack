@@ -50,7 +50,7 @@ pub fn battery_icon_image(percent: i32) -> Vec<u8> {
         for x in 0..SIZE {
             let y = row;
             let white = is_outline(x, y);
-            let filled = (5..5 + fill_width).contains(&x) && (11..21).contains(&y);
+            let filled = (5..(5 + fill_width as usize)).contains(&x) && (11..21).contains(&y);
             if white {
                 image.extend_from_slice(&[255, 255, 255, 255]);
             } else if filled {
@@ -153,13 +153,14 @@ mod tests {
     #[test]
     fn parses_a_32x32_ico_entry() {
         let mut ico = vec![0u8; 22];
-        ico[2..4].copy_from_slice(&1u16.to_le_bytes());
+        ico[2..4].copy_from_slice(&1u16.to_le_bytes()); // type: icon
+        ico[4..6].copy_from_slice(&1u16.to_le_bytes()); // one image
         ico[6] = SIZE as u8;
         ico[7] = SIZE as u8;
         let mut image = battery_icon_image(42);
         put_u32(&mut ico, 14, image.len() as u32);
         put_u32(&mut ico, 18, 22);
         ico.append(&mut image);
-        assert_eq!(app_icon_image(&ico).map(|image| image.len()), Some(40 + SIZE * SIZE * 5));
+        assert_eq!(app_icon_image(&ico).map(|image| image.len()), Some(40 + SIZE * SIZE * 4 + SIZE * 4));
     }
 }

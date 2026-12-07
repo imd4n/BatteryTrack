@@ -5,9 +5,9 @@
 //! the translucent theme fills are pre-blended in `model::Theme`.
 
 use windows::Win32::{
-    Foundation::{COLORREF, HGDIOBJ, POINT, RECT, SIZE},
+    Foundation::{COLORREF, POINT, RECT, SIZE},
     Graphics::Gdi::{
-        CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, Ellipse, FillRect,
+        CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, Ellipse, FillRect, HGDIOBJ,
         GetTextExtentPoint32W, LineTo, MoveToEx, Polygon, RoundRect, SelectObject, SetBkMode,
         SetTextColor, TextOutW, ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
         DEFAULT_PITCH, FW_BOLD, FW_NORMAL, OUT_TT_PRECIS, PS_SOLID, TRANSPARENT,
@@ -31,18 +31,15 @@ impl Fonts {
     pub fn new() -> Self {
         unsafe {
             Self {
-                small: create_font(12, FW_NORMAL),
-                normal: create_font(13, FW_NORMAL),
-                bold: create_font(15, FW_BOLD),
+                small: create_font(12, FW_NORMAL.0 as i32),
+                normal: create_font(13, FW_NORMAL.0 as i32),
+                bold: create_font(15, FW_BOLD.0 as i32),
             }
         }
     }
 }
 
-unsafe fn create_font(
-    height: i32,
-    weight: windows::Win32::Graphics::Gdi::FONT_WEIGHT,
-) -> windows::Win32::Graphics::Gdi::HFONT {
+unsafe fn create_font(height: i32, weight: i32) -> windows::Win32::Graphics::Gdi::HFONT {
     unsafe {
         CreateFontW(
             height,
@@ -57,7 +54,7 @@ unsafe fn create_font(
             OUT_TT_PRECIS,
             CLIP_DEFAULT_PRECIS,
             ANTIALIASED_QUALITY,
-            DEFAULT_PITCH,
+            DEFAULT_PITCH.0 as u32,
             w!("Segoe UI"),
         )
     }
@@ -86,7 +83,7 @@ pub enum Align {
 }
 
 impl Painter<'_> {
-    pub unsafe fn fill_rect(&self, rect: RECT, color: u32) {
+    pub fn fill_rect(&self, rect: RECT, color: u32) {
         unsafe {
             let brush = CreateSolidBrush(COLORREF(color));
             FillRect(self.hdc, &rect, brush);
@@ -94,64 +91,64 @@ impl Painter<'_> {
         }
     }
 
-    pub unsafe fn line(&self, x1: i32, y1: i32, x2: i32, y2: i32, color: u32, width: u32) {
+    pub fn line(&self, x1: i32, y1: i32, x2: i32, y2: i32, color: u32, width: u32) {
         unsafe {
             let pen = CreatePen(PS_SOLID, width as i32, COLORREF(color));
             let old = SelectObject(self.hdc, HGDIOBJ(pen.0));
-            MoveToEx(self.hdc, x1, y1, None);
-            LineTo(self.hdc, x2, y2);
+            let _ = MoveToEx(self.hdc, x1, y1, None);
+            let _ = LineTo(self.hdc, x2, y2);
             SelectObject(self.hdc, old);
             let _ = DeleteObject(HGDIOBJ(pen.0));
         }
     }
 
-    pub unsafe fn lines(&self, points: &[POINT], color: u32, width: u32) {
+    pub fn lines(&self, points: &[POINT], color: u32, width: u32) {
         if points.len() < 2 {
             return;
         }
         unsafe {
             let pen = CreatePen(PS_SOLID, width as i32, COLORREF(color));
             let old = SelectObject(self.hdc, HGDIOBJ(pen.0));
-            MoveToEx(self.hdc, points[0].x, points[0].y, None);
+            let _ = MoveToEx(self.hdc, points[0].x, points[0].y, None);
             for point in &points[1..] {
-                LineTo(self.hdc, point.x, point.y);
+                let _ = LineTo(self.hdc, point.x, point.y);
             }
             SelectObject(self.hdc, old);
             let _ = DeleteObject(HGDIOBJ(pen.0));
         }
     }
 
-    pub unsafe fn polygon(&self, points: &[POINT], color: u32) {
+    pub fn polygon(&self, points: &[POINT], color: u32) {
         if points.len() < 3 {
             return;
         }
         unsafe {
             let brush = CreateSolidBrush(COLORREF(color));
             let old = SelectObject(self.hdc, HGDIOBJ(brush.0));
-            Polygon(self.hdc, points);
+            let _ = Polygon(self.hdc, points);
             SelectObject(self.hdc, old);
             let _ = DeleteObject(HGDIOBJ(brush.0));
         }
     }
 
-    pub unsafe fn ellipse(&self, x: i32, y: i32, width: i32, height: i32, color: u32) {
+    pub fn ellipse(&self, x: i32, y: i32, width: i32, height: i32, color: u32) {
         unsafe {
             let brush = CreateSolidBrush(COLORREF(color));
             let old = SelectObject(self.hdc, HGDIOBJ(brush.0));
-            Ellipse(self.hdc, x, y, x + width, y + height);
+            let _ = Ellipse(self.hdc, x, y, x + width, y + height);
             SelectObject(self.hdc, old);
             let _ = DeleteObject(HGDIOBJ(brush.0));
         }
     }
 
-    pub unsafe fn rounded_box(&self, rect: RECT, radius: i32, fill: u32, border: u32) {
+    pub fn rounded_box(&self, rect: RECT, radius: i32, fill: u32, border: u32) {
         unsafe {
             let brush = CreateSolidBrush(COLORREF(fill));
             let pen = CreatePen(PS_SOLID, 1, COLORREF(border));
             let old_brush = SelectObject(self.hdc, HGDIOBJ(brush.0));
             let old_pen = SelectObject(self.hdc, HGDIOBJ(pen.0));
             let diameter = radius * 2;
-            RoundRect(
+            let _ = RoundRect(
                 self.hdc,
                 rect.left,
                 rect.top,
@@ -167,22 +164,22 @@ impl Painter<'_> {
         }
     }
 
-    pub unsafe fn measure(&self, text: &str, font: windows::Win32::Graphics::Gdi::HFONT) -> SIZE {
+    pub fn measure(&self, text: &str, font: windows::Win32::Graphics::Gdi::HFONT) -> SIZE {
         unsafe {
             let chars = wide(text);
             let old = SelectObject(self.hdc, HGDIOBJ(font.0));
             let mut size = SIZE::default();
-            GetTextExtentPoint32W(self.hdc, &chars, &mut size);
+            let _ = GetTextExtentPoint32W(self.hdc, &chars, &mut size);
             SelectObject(self.hdc, old);
             size
         }
     }
 
-    pub unsafe fn font_height(&self, font: windows::Win32::Graphics::Gdi::HFONT) -> i32 {
+    pub fn font_height(&self, font: windows::Win32::Graphics::Gdi::HFONT) -> i32 {
         self.measure("Hg", font).cy
     }
 
-    pub unsafe fn text(
+    pub fn text(
         &self,
         text: &str,
         x: i32,
@@ -202,7 +199,7 @@ impl Painter<'_> {
             let old_font = SelectObject(self.hdc, HGDIOBJ(font.0));
             let old_color = SetTextColor(self.hdc, COLORREF(color));
             SetBkMode(self.hdc, TRANSPARENT);
-            TextOutW(self.hdc, x, y, &chars);
+            let _ = TextOutW(self.hdc, x, y, &chars);
             SetTextColor(self.hdc, old_color);
             SelectObject(self.hdc, old_font);
         }
