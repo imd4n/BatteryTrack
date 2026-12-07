@@ -186,7 +186,7 @@ impl Graph {
                 })
                 .unwrap_or_default();
             ui.label(format!(
-                "{} → {}   ·   {}% → {}%   ·   {} %/h{estimate}",
+                "{} to {}   ·   {}% to {}%   ·   {} %/h{estimate}",
                 value.start.format("%H:%M:%S"),
                 value.end.format("%H:%M:%S"),
                 value.start_sample.percent,

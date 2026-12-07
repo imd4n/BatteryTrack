@@ -6,6 +6,8 @@ Run `cargo fmt --all -- --check`, `cargo test --locked`, and `cargo build --rele
 
 When testing a change to the window, check charge display, time presets, pointer zoom, marker dragging, and behavior on a desktop without a battery. On a desktop with a system tray, verify that closing the window keeps sampling, launching again restores the graph, and **Exit** stops the process. See the [README](README.md) for the Wayland-only behavior and CSV paths.
 
+Push a version tag such as `v0.1.0` to publish a release. GitHub Actions attaches the three platform archives once all builds and tests pass.
+
 ## Original Windows implementation
 
 Thanks for helping out. This is a small WinForms app with no MVVM framework and no chart

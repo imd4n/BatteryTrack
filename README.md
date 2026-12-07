@@ -2,6 +2,8 @@
 
 BatteryTrack records battery level, power state, and temperature (when available) and plots them in a desktop window. The Rust port runs on Windows, Linux, and macOS.
 
+[GitHub Releases](https://github.com/imd4n/BatteryTrack/releases) provides tagged builds for Windows x64, Linux x64, and macOS Apple Silicon.
+
 ![Battery graph in the original Windows app](docs/graph-example.png)
 
 ## Build and run
