@@ -1,123 +1,88 @@
-//! Thread-safe sample store: in-memory snapshot plus the CSV file.
+//! In-memory history and CSV persistence, owned by the sampler thread.
 //!
 //! Wire format is unchanged from the C# app so existing user files keep working:
 //! `Timestamp,Percent,TemperatureC,AcOnline,Charging` with a header row and a
 //! rolling seven-day retention window, pruned on startup and once per day.
 
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, Write},
-    path::PathBuf,
-    sync::Mutex,
+    fs::{File, OpenOptions},
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
 };
 
 use chrono::{Duration, Local, NaiveDate};
 
-use crate::model::{format_timestamp, parse_timestamp, BatterySample, round1};
+use crate::model::{format_timestamp, parse_timestamp, round1, BatterySample};
 
 const HEADER: &str = "Timestamp,Percent,TemperatureC,AcOnline,Charging";
 const RETENTION: Duration = Duration::days(7);
 const NEWLINE: &str = "\r\n";
 
-struct Inner {
+pub struct SampleStore {
+    path: PathBuf,
     samples: Vec<BatterySample>,
     last_prune_date: NaiveDate,
 }
 
-pub struct SampleStore {
-    path: PathBuf,
-    inner: Mutex<Inner>,
-}
-
 impl SampleStore {
-    pub fn new() -> std::io::Result<Self> {
-        let dir = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("BatteryTrack");
-        fs::create_dir_all(&dir)?;
-        let path = dir.join("samples.csv");
-
-        let mut store = Self {
-            path,
-            inner: Mutex::new(Inner {
-                samples: Vec::new(),
-                last_prune_date: NaiveDate::MIN,
-            }),
-        };
-        store.load_and_prune()?;
-        Ok(store)
-    }
-
-    #[cfg(test)]
-    fn at_path(path: PathBuf) -> std::io::Result<Self> {
-        let mut store = Self {
-            path,
-            inner: Mutex::new(Inner {
-                samples: Vec::new(),
-                last_prune_date: NaiveDate::MIN,
-            }),
-        };
-        store.load_and_prune()?;
-        Ok(store)
-    }
-
-    pub fn file_path(&self) -> &std::path::Path {
-        &self.path
-    }
-
-    pub fn snapshot(&self) -> Vec<BatterySample> {
-        self.inner.lock().unwrap().samples.clone()
-    }
-
-    pub fn latest(&self) -> Option<BatterySample> {
-        self.inner.lock().unwrap().samples.last().cloned()
-    }
-
-    pub fn append(&self, sample: &BatterySample) -> std::io::Result<()> {
-        let mut inner = self.inner.lock().unwrap();
-        let line = format_line(sample);
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.write_all(NEWLINE.as_bytes())?;
-        drop(file);
-
-        inner.samples.push(sample.clone());
-
-        let today = Local::now().date_naive();
-        if today != inner.last_prune_date {
-            prune(&mut inner.samples);
-            rewrite(&self.path, &inner.samples)?;
-            inner.last_prune_date = today;
-        }
-        Ok(())
-    }
-
-    fn load_and_prune(&mut self) -> std::io::Result<()> {
-        let mut inner = self.inner.lock().unwrap();
-        inner.samples.clear();
-
-        if self.path.exists() {
-            let file = File::open(&self.path)?;
-            for line in BufReader::new(file).lines() {
-                if let Some(sample) = parse_line(&line?) {
-                    inner.samples.push(sample);
+    pub fn open(path: PathBuf) -> std::io::Result<Self> {
+        let mut samples = Vec::new();
+        match File::open(&path) {
+            Ok(file) => {
+                for line in BufReader::new(file).lines() {
+                    samples.extend(parse_line(&line?));
                 }
             }
-        } else {
-            fs::write(&self.path, format!("{HEADER}{NEWLINE}"))?;
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
+        samples.sort_by_key(|sample| sample.timestamp);
+        let mut store = Self {
+            path,
+            samples,
+            last_prune_date: NaiveDate::MIN,
+        };
+        store.prune_if_due()?;
+        Ok(store)
+    }
 
-        prune(&mut inner.samples);
-        rewrite(&self.path, &inner.samples)?;
-        inner.last_prune_date = Local::now().date_naive();
+    pub fn samples(&self) -> &[BatterySample] {
+        &self.samples
+    }
+
+    pub fn latest(&self) -> Option<&BatterySample> {
+        self.samples.last()
+    }
+
+    pub fn append(&mut self, sample: &BatterySample) -> std::io::Result<()> {
+        let mut file = OpenOptions::new().write(true).open(&self.path)?;
+        let length = file.seek(SeekFrom::End(0))?;
+        let line = format!("{}{NEWLINE}", format_line(sample));
+        if let Err(error) = file.write_all(line.as_bytes()) {
+            file.set_len(length)?;
+            return Err(error);
+        }
+        let index = self
+            .samples
+            .partition_point(|entry| entry.timestamp <= sample.timestamp);
+        self.samples.insert(index, sample.clone());
         Ok(())
     }
-}
 
-fn prune(samples: &mut Vec<BatterySample>) {
-    let cutoff = Local::now() - RETENTION;
-    samples.retain(|sample| sample.timestamp >= cutoff);
+    pub fn prune_if_due(&mut self) -> std::io::Result<bool> {
+        let now = Local::now();
+        if self.last_prune_date == now.date_naive() && self.path.is_file() {
+            return Ok(false);
+        }
+        let cutoff = now - RETENTION;
+        let first = self
+            .samples
+            .partition_point(|sample| sample.timestamp < cutoff);
+        rewrite(&self.path, &self.samples[first..])?;
+        self.samples.drain(..first);
+        self.last_prune_date = now.date_naive();
+        Ok(first > 0)
+    }
 }
 
 fn format_line(sample: &BatterySample) -> String {
@@ -134,14 +99,17 @@ fn format_line(sample: &BatterySample) -> String {
     )
 }
 
-fn rewrite(path: &std::path::Path, samples: &[BatterySample]) -> std::io::Result<()> {
-    let mut text = String::from(HEADER);
-    text.push_str(NEWLINE);
+fn rewrite(path: &Path, samples: &[BatterySample]) -> std::io::Result<()> {
+    // Keep the old CSV intact if writing or replacing the new file fails.
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(format!("{HEADER}{NEWLINE}").as_bytes())?;
     for sample in samples {
-        text.push_str(&format_line(sample));
-        text.push_str(NEWLINE);
+        file.write_all(format!("{}{NEWLINE}", format_line(sample)).as_bytes())?;
     }
-    fs::write(path, text)
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// Same tolerance as C# `TryParse`: a bad row is skipped, not fatal.
@@ -149,23 +117,24 @@ fn parse_line(line: &str) -> Option<BatterySample> {
     if line.trim().is_empty() || line.starts_with("Timestamp,") {
         return None;
     }
-    let parts: Vec<&str> = line.split(',').collect();
-    if parts.len() < 5 {
+    let mut parts = line.split(',');
+    let timestamp = parse_timestamp(parts.next()?)?;
+    let percent: i32 = parts.next()?.trim().parse().ok()?;
+    if !(0..=100).contains(&percent) {
         return None;
     }
-    let timestamp = parse_timestamp(parts[0])?;
-    let percent: i32 = parts[1].trim().parse().ok()?;
-    let temperature_c = if parts[2].trim().is_empty() {
-        None
-    } else {
-        parts[2].trim().parse::<f64>().ok()
-    };
+    let temperature_c = parts
+        .next()?
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite());
     Some(BatterySample {
         timestamp,
         percent,
         temperature_c,
-        ac_online: parts[3] == "1",
-        charging: parts[4] == "1",
+        ac_online: parts.next()?.trim() == "1",
+        charging: parts.next()?.trim() == "1",
     })
 }
 
@@ -173,6 +142,7 @@ fn parse_line(line: &str) -> Option<BatterySample> {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+    use std::fs;
 
     fn sample(text: &str) -> BatterySample {
         let timestamp = Local.with_ymd_and_hms(2026, 11, 25, 14, 3, 42).unwrap();
@@ -214,9 +184,8 @@ mod tests {
 
     #[test]
     fn startup_prunes_old_and_keeps_recent() {
-        let dir = std::env::temp_dir().join(format!("batterytrack-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("samples.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("samples.csv");
         let old = Local::now() - Duration::days(9);
         let recent = Local::now() - Duration::hours(1);
         fs::write(
@@ -241,11 +210,10 @@ mod tests {
         )
         .unwrap();
 
-        let store = SampleStore::at_path(path.clone()).unwrap();
-        let samples = store.snapshot();
+        let store = SampleStore::open(path.clone()).unwrap();
+        let samples = store.samples();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].percent, 90);
         assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
-        fs::remove_dir_all(&dir).ok();
     }
 }

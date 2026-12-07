@@ -1,97 +1,61 @@
 # BatteryTrack
 
-A small Windows tray app that records battery level, charging state and (when the hardware
-exposes it) temperature — then shows it as a chart you can zoom and measure.
+BatteryTrack records battery level, power state, and temperature (when available) and plots them in a desktop window. The Rust port runs on Windows, Linux, and macOS.
 
-![Battery graph with measurement markers](docs/graph-example.png)
+![Battery graph in the original Windows app](docs/graph-example.png)
 
-## Features
+## Build and run
 
-- **Live tray icon** showing charge level in colour, with the current state and temperature
-  on hover. Double-click it (or use **Open graph**) to show the chart.
-- **Chart** with battery % on the left axis and temperature on the right (the right axis is
-  hidden entirely when no temperature data is available).
-  - **Blue/cyan line** = running on battery. **Pink line** = connected to power.
-  - Gaps longer than 5 minutes (e.g. after sleep) are drawn as breaks in the line.
-- **Time-window presets**: 4 hours, 12 hours, 24 hours, 7 days. The highlighted button shows
-  the current scale; scrolling the mouse wheel zooms around the cursor and clears the preset
-  highlight when the scale no longer matches.
-- **Measurement markers**: drag either vertical line, or the shaded area between them, to
-  select a period. The readout shows both exact times and percentages, the rate in %/h and
-  the estimated time to empty/full.
-- **Single instance**: launching again brings the existing graph to the front.
-- Closes back to the tray; **Exit** in the tray menu quits for real, with an optional
-  **Start with Windows** entry.
+Install stable Rust and run these commands from the repository root.
 
-## Build & run
-
-Requires the .NET 8 SDK (running the app only needs the .NET 8 Desktop runtime). Windows only.
-
-```powershell
-cd BatteryTrack
-dotnet build -c Release
-.\bin\Release\net8.0-windows\BatteryTrack.exe
+```sh
+cargo build --release --locked
+cargo test --locked
 ```
 
-> If the app is already running, stop it from the tray menu (or `Stop-Process -Name BatteryTrack`)
-> before rebuilding — the running process locks `BatteryTrack.exe`.
+Open `target/release/batterytrack` on Linux or macOS and `target\release\batterytrack.exe` on Windows. For Windows builds, install the Visual Studio C++ Build Tools and Windows SDK. On Ubuntu, install the OpenGL and windowing build dependencies with the following command.
 
-There is no installer yet; the Release build output folder is self-contained apart from the
-.NET runtime.
+```sh
+sudo apt install build-essential pkg-config libgl1-mesa-dev libwayland-dev libxkbcommon-dev
+```
 
-## Data & storage
+## Using BatteryTrack
 
-Samples are read every **30 seconds** from `GetSystemPowerStatus` (percentage, AC online,
-charging) plus temperature. To keep the graph clean and the file small, a reading is only
-**written when the percentage or the power state changes**. A flat 99% for an hour is
-therefore one line, not 120 identical ones.
+- Select **4 hr**, **12 hr**, **24 hr**, or **7 days**, or zoom around the pointer with the scroll wheel.
+- Drag either green marker or the area between them to measure charge change, rate, and estimated time to empty or full.
+- Cyan denotes battery power and pink denotes external power. The temperature axis appears when readings are available. The graph breaks lines between samples more than five minutes apart.
+- With a system tray, closing the window leaves sampling active. Choose **Open graph** in the tray or launch BatteryTrack again to show it. Choose **Exit** to stop sampling.
+- **Start at login** is available in the tray and window settings. Keep the executable at the same path after enabling it.
 
-Records live in `%LOCALAPPDATA%\BatteryTrack\samples.csv`, kept for the last **7 days**:
+On Linux, the tray uses StatusNotifierItem. The app uses X11 or XWayland when available to support hiding and reopening the window from the tray. On a Wayland-only session or when the desktop has no tray, keep the window open or minimized to continue recording.
+
+## Battery history
+
+BatteryTrack reads the system battery every 30 seconds. It saves a row when the charge percentage, external power, or charging state changes. The live display updates on each reading. Devices without a battery show an unavailable state.
+
+The app keeps seven days of samples. The CSV schema is compatible with the original Windows app.
+
+| Platform | History file |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\BatteryTrack\samples.csv` |
+| Linux | `$XDG_DATA_HOME/BatteryTrack/samples.csv` or `~/.local/share/BatteryTrack/samples.csv` |
+| macOS | `~/Library/Application Support/BatteryTrack/samples.csv` |
 
 ```csv
 Timestamp,Percent,TemperatureC,AcOnline,Charging
 2026-11-25T14:03:42.1234567+03:00,78,42.1,0,0
 ```
 
-`Timestamp` is ISO-8601 (`O` round-trip format), temperature may be empty, and the last two
-columns are `1`/`0`. The file has a header row and is rewritten on startup and at least once
-a day to prune old samples. Changing this format requires updating both `TryParse` and
-`RewriteFileLocked` in `Collection/SampleStore.cs`, and old files may need a migration path.
-
-## Temperature
-
-Windows has no public battery-temperature API. The app tries two sources in order:
-
-1. WMI (`root\WMI` `BatteryTemperature`, `BatteryStatus`, `Win32_Battery`) via `System.Management`.
-2. **LibreHardwareMonitorLib** (MPL-2.0), which reads the ACPI battery device directly via
-   `IOCTL_BATTERY_QUERY_INFORMATION` (`Collection/LhmTemperatureReader.cs`).
-
-If neither reports a temperature, the right axis and temperature line are hidden rather than
-showing fake data. On the ASUS X1605ZA used for development neither source reports a value —
-the hardware simply does not expose it; the fallback works on laptops that do.
+Battery temperature depends on the hardware and operating system. Missing temperatures are stored as an empty CSV field.
 
 ## Project layout
 
 | Path | Responsibility |
 | --- | --- |
-| `Program.cs` | Entry point, DPI mode, single-instance mutex, wiring, hidden invoker control. |
-| `Tray/TrayAppContext.cs` | Tray icon, menu, startup registration, opening/closing the graph. |
-| `Collection/BatteryReader.cs` | Reads power state from Win32 and temperature from WMI/LHM. |
-| `Collection/LhmTemperatureReader.cs` | ACPI battery temperature fallback. |
-| `Collection/SamplerWorker.cs` | 30-second timer and change-only persistence rule. |
-| `Collection/SampleStore.cs` | Thread-safe in-memory samples + CSV read/write/prune. |
-| `UI/GraphForm.cs` | Window, header/readout labels, preset buttons, refresh timer. |
-| `UI/GraphView.cs` | GDI+ chart: grid, series, selection markers, mouse interaction, zoom. |
-| `UI/MeasureOverlay.cs` | Selection state, drag hit-testing and rate/ETA calculation. |
-| `UI/Theme.cs`, `UI/Shapes.cs`, `UI/RoundedButton.cs`, `UI/DarkTitleBar.cs` | Colours, rounded geometry, custom button, dark caption. |
-| `Assets/app.ico` | Embedded application icon (also the executable icon). |
+| `src/main.rs`, `src/tray.rs` | Desktop window, tray, single instance, and start at login |
+| `src/battery.rs`, `src/sampler.rs` | Battery readers and background sampler |
+| `src/graph.rs`, `src/measure.rs` | Interactive chart and measurement calculations |
+| `src/model.rs`, `src/store.rs` | Sample data, CSV compatibility, and retention |
+| `BatteryTrack.csproj`, `Collection/`, `Tray/`, `UI/` | Original Windows implementation |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
-
-## Notes
-
-- Battery percentage comes from `GetSystemPowerStatus`; WMI is only a fallback when Windows
-  reports no percentage.
-- The chart is custom-painted with GDI+ (`Control` + `DoubleBuffer`), not a chart library.
-- Per-monitor DPI v2 is enabled; UI code intentionally uses pixel coordinates rather than
-  automatic scaling (`AutoScaleMode.None`).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and verification.

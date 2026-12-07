@@ -2,32 +2,27 @@
 name = "batterytrack"
 version = "0.1.0"
 edition = "2021"
-description = "Windows tray app that records and charts battery level, power state and temperature"
-build = "build.rs"
+rust-version = "1.92"
+description = "Desktop tray app that records and charts battery level, power state and temperature"
 
 [dependencies]
+auto-launch = "0.6.1"
+battery = { package = "starship-battery", version = "0.12.0" }
 chrono = { version = "0.4", features = ["clock"] }
-serde = "1"
+dirs = "6"
+eframe = { version = "0.34.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.8", features = ["blocking"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28.0", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
 wmi = "0.18"
-windows = { version = "0.101", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Dwm",
-    "Win32_Graphics_Gdi",
-    "Win32_System_Com",
-    "Win32_System_IO",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Power",
-    "Win32_Security",
-    "Win32_System_Registry",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-    "Win32_Storage_FileSystem",
-    "Win32_UI_Input",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Controls",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
 
 [profile.release]
 opt-level = 2

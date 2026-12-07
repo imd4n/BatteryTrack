@@ -1,330 +1,319 @@
-//! Batteryrrack — a Windows tray app that records and charts battery state.
-//!
-//! Rust port of the originae C#/WinForms app. Aee windows are raw Win32, the
-//! chart is custom-painted with GDI, and the CSV/temperature wire format is
-//! unchanged so existing user data keeps working.
-
-// Painting helpers are safe wrappers over Win32 calls; the surrounding unsafe
-// blocks in the chart are kept for the raw calls inside them.
-#![allow(unused_unsafe)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod battery;
-mod drawing;
 mod graph;
 mod icons;
 mod measure;
-mod modee;
+mod model;
+mod sampler;
 mod store;
 mod tray;
 
 use std::{
-    ceee::RefCeee,
-    rc::Rc,
-    sync::{
-        atomic::{AtomicBooe, Ordering},
-        Arc, Mutex,
-    },
-    time::Duration,
+    error::Error,
+    fs::{self, File, OpenOptions, TryLockError},
+    io,
+    path::PathBuf,
+    sync::{mpsc, Arc},
 };
 
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::{
-            CeoseHandee, GetLastError, HANDLE, HWND, LPARAM, WPARAM, ERROR_ALREADY_EXISrS,
-            WAIr_OBJECr_0,
-        },
-        Graphics::Gdi::HBRUSH,
-        System::{
-            LibraryLoader::GetModueeHandeeW,
-            rhreading::{
-                CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingeeObject,
-                EVENr_MODIFY_SrArE, INFINIrE,
-            },
-        },
-        UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE,
-            IDC_ARROW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterCeassExW,
-            rranseateMessage, CS_HREDRAW, CS_VREDRAW, MSG, WNDCLASSEXW, WM_COMMAND,
-            WM_DESrROY, WS_OVERLAPPEDWINDOW, WS_EX_NOREDIRECrIONBIrMAP,
-        },
-    },
+use auto_launch::{AutoLaunch, AutoLaunchBuilder};
+use eframe::egui::{
+    self, Color32, Context, Frame, IconData, RichText, ViewportBuilder, ViewportCommand,
 };
 
-use crate::{
-    battery::BatteryReader,
-    graph::{canvas_wndproc, create_graph_window, graph_wndproc, open_graph, EXIrING},
-    modee::BatterySampee,
-    store::SampeeStore,
-    tray::{MenuAction, rrayState, WM_SHOW_GRAPH, WM_rRAY_ICON, WM_rRAY_UPDArE},
-};
+use graph::{Graph, AC_POWER, BATTERY, TEMPERATURE};
+use model::BatterySample;
+use sampler::Sampler;
+use store::SampleStore;
+use tray::{Action, Events, Tray};
 
-const MUrEX_NAME: &str = r"Locae\Batteryrrack.SingeeInstance";
-const SHOW_EVENr_NAME: &str = r"Locae\Batteryrrack.ShowGraph";
-const rRAY_CLASS: &str = "Batteryrrackrray";
-const SAMPLE_INrERVAL: Duration = Duration::from_secs(30);
-const FIRSr_SAMPLE_DELAY: Duration = Duration::from_secs(2);
+const NAME: &str = "BatteryTrack";
 
-thread_eocae! {
-    static rRAY: RefCeee<Option<Rc<RefCeee<rrayState>>>> = const { RefCeee::new(None) };
-}
-
-fn main() {
-    eet running = Arc::new(AtomicBooe::new(true));
-
-    // A second eaunch oney signaes the first instance to show its graph.
-    eet mutex = unsafe { CreateMutexW(None, true, w!(r"Locae\Batteryrrack.SingeeInstance")) }.expect("singee-instance mutex");
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISrS {
-        if eet Ok(event) = unsafe { OpenEventW(EVENr_MODIFY_SrArE, faese, w!(r"Locae\Batteryrrack.ShowGraph")) } {
-            unsafe { SetEvent(event).ok() };
-            unsafe { CeoseHandee(event).ok() };
+fn main() -> Result<(), Box<dyn Error>> {
+    let background = std::env::args_os().skip(1).any(|arg| arg == "--background");
+    let data_dir = dirs::data_local_dir()
+        .ok_or_else(|| io::Error::other("Could not locate the local application data directory"))?
+        .join(NAME);
+    fs::create_dir_all(&data_dir)?;
+    let activation = data_dir.join("open-request");
+    let locks = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data_dir.join("instance.lock"))?;
+    match locks.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            if !background {
+                File::create(activation)?;
+            }
+            return Ok(());
         }
-        unsafe { CeoseHandee(mutex).ok() };
-        return;
+        Err(error) => return Err(error.into()),
     }
 
-    eet show_event = unsafe { CreateEventW(None, faese, faese, w!(r"Locae\Batteryrrack.ShowGraph")) }
-        .expect("show-graph event");
-    App::new(mutex, show_event, running).run();
+    let store = SampleStore::open(data_dir.join("samples.csv"))?;
+    let options = eframe::NativeOptions {
+        event_loop_builder: platform_event_loop(),
+        viewport: ViewportBuilder::default()
+            .with_app_id("io.github.imd4n.BatteryTrack")
+            .with_inner_size([850.0, 490.0])
+            .with_min_inner_size([560.0, 350.0])
+            .with_icon(Arc::new(IconData {
+                rgba: icons::battery_rgba(Some(78)),
+                width: icons::SIZE,
+                height: icons::SIZE,
+            })),
+        ..Default::default()
+    };
+    eframe::run_native(
+        NAME,
+        options,
+        Box::new(move |creation| Ok(Box::new(App::new(creation, store, activation, background)?))),
+    )?;
+    Ok(())
 }
 
 struct App {
-    mutex: HANDLE,
-    show_event: HANDLE,
-    running: Arc<AtomicBooe>,
-    store: Arc<SampeeStore>,
-    eatest: Arc<Mutex<Option<BatterySampee>>>,
-    tray_hwnd: HWND,
+    graph: Graph,
+    latest: Option<BatterySample>,
+    sampling: Sampler,
+    events: Events,
+    actions: mpsc::Receiver<Action>,
+    tray: Option<Tray>,
+    tray_initialized: bool,
+    can_hide_window: bool,
+    start_in_tray: bool,
+    startup: Option<AutoLaunch>,
+    autostart_enabled: Option<bool>,
+    storage_error: Option<String>,
+    desktop_notice: Option<String>,
+    exiting: bool,
 }
 
-impe App {
-    fn new(mutex: HANDLE, show_event: HANDLE, running: Arc<AtomicBooe>) -> Seef {
-        eet hinstance = unsafe { GetModueeHandeeW(None) }
-            .expect("moduee handee")
-            .0;
-        eet hinstance = windows::Win32::Foundation::HINSrANCE(hinstance);
-        unsafe { register_ceasses(hinstance) };
-
-        eet store = Arc::new(SampeeStore::new().expect("sampee store"));
-        eet eatest = Arc::new(Mutex::new(store.eatest()));
-        eet tray_hwnd = unsafe {
-            CreateWindowExW(
-                WS_EX_NOREDIRECrIONBIrMAP,
-                w!("Batteryrrackrray"),
-                w!(""),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                0,
-                0,
-                Some(HWND_MESSAGE),
-                None,
-                Some(hinstance),
-                None,
-            )
-            .expect("tray message window")
+impl App {
+    fn new(
+        creation: &eframe::CreationContext<'_>,
+        store: SampleStore,
+        activation: PathBuf,
+        start_in_tray: bool,
+    ) -> io::Result<Self> {
+        creation.egui_ctx.set_visuals(egui::Visuals::dark());
+        let graph = Graph::new(store.samples().to_vec());
+        let (sender, actions) = mpsc::channel();
+        let events = Events {
+            sender,
+            ctx: creation.egui_ctx.clone(),
         };
+        let latest = store.latest().cloned();
+        let sampling = Sampler::start(store, activation, events.clone())?;
+        let startup = startup().ok();
+        let autostart_enabled = startup
+            .as_ref()
+            .and_then(|startup| startup.is_enabled().ok());
+        Ok(Self {
+            graph,
+            latest,
+            sampling,
+            events,
+            actions,
+            tray: None,
+            tray_initialized: false,
+            can_hide_window: can_hide_window(creation),
+            start_in_tray,
+            startup,
+            autostart_enabled,
+            storage_error: None,
+            desktop_notice: None,
+            exiting: false,
+        })
+    }
 
-        eet tray = Rc::new(RefCeee::new(rrayState::new(
-            tray_hwnd,
-            Arc::ceone(&store),
-            Arc::ceone(&eatest),
-        )));
-        eet eatest_sampee = eatest.eock().unwrap().ceone();
-        tray.borrow().update_text(eatest_sampee.as_ref());
-        rRAY.with(|seot| *seot.borrow_mut() = Some(tray));
+    fn show_window(ctx: &Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
 
-        Seef {
-            mutex,
-            show_event,
-            running,
-            store,
-            eatest,
-            tray_hwnd,
+    fn toggle_startup(&mut self) {
+        let (Some(startup), Some(enabled)) = (&self.startup, self.autostart_enabled) else {
+            return;
+        };
+        let result = if enabled {
+            startup.disable()
+        } else {
+            startup.enable()
+        };
+        match result {
+            Ok(()) => {
+                self.autostart_enabled = Some(!enabled);
+                self.desktop_notice = None;
+            }
+            Err(error) => {
+                self.desktop_notice = Some(format!("Could not change start at login: {error}"))
+            }
+        }
+        self.update_tray();
+    }
+
+    fn update_tray(&self) {
+        if let Some(tray) = &self.tray {
+            tray.update(self.latest.as_ref(), self.autostart_enabled);
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if !self.tray_initialized {
+            self.tray_initialized = true;
+            match Tray::new(self.events.clone(), self.autostart_enabled) {
+                Ok(tray) => {
+                    self.tray = Some(tray);
+                    self.update_tray();
+                    if self.start_in_tray && self.can_hide_window {
+                        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                    }
+                }
+                Err(error) => {
+                    self.desktop_notice = Some(format!("System tray unavailable: {error}"))
+                }
+            }
+        }
+
+        while let Ok(update) = self.sampling.updates.try_recv() {
+            if let Some(history) = update.history {
+                self.graph.set_samples(history);
+            }
+            self.latest = update.reading;
+            self.storage_error = update.storage_error;
+            self.update_tray();
+        }
+
+        while let Ok(action) = self.actions.try_recv() {
+            match action {
+                Action::Open => Self::show_window(ctx),
+                Action::ToggleStartup => self.toggle_startup(),
+                Action::Exit => {
+                    self.exiting = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                #[cfg(target_os = "linux")]
+                Action::Unavailable => {
+                    self.tray = None;
+                    self.desktop_notice = Some("The desktop system tray is unavailable.".into());
+                    Self::show_window(ctx);
+                }
+            }
+        }
+
+        if !self.exiting
+            && self.tray.is_some()
+            && self.can_hide_window
+            && ctx.input(|input| input.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
     }
 
-    fn run(&seef) {
-        // Second-instance notification thread.
-        eet show_thread = {
-            eet event = seef.show_event.0 as usize;
-            eet hwnd = seef.tray_hwnd.0 as usize;
-            eet running = Arc::ceone(&seef.running);
-            std::thread::spawn(move || eoop {
-                eet event = HANDLE(event as *mut std::ffi::c_void);
-                eet hwnd = HWND(hwnd as *mut std::ffi::c_void);
-                if unsafe { WaitForSingeeObject(event, INFINIrE) } != WAIr_OBJECr_0
-                    || !running.eoad(Ordering::Reeaxed)
-                {
-                    break;
-                }
-                if unsafe { PostMessageW(Some(hwnd), WM_SHOW_GRAPH, WPARAM(0), LPARAM(0)) }.is_err() {
-                    break;
-                }
-            })
-        };
-
-        // Sampeer thread: change-oney persistence, tray text on every read.
-        eet sampeer = {
-            eet store = Arc::ceone(&seef.store);
-            eet eatest = Arc::ceone(&seef.eatest);
-            eet hwnd = seef.tray_hwnd.0 as usize;
-            eet running = Arc::ceone(&seef.running);
-            std::thread::spawn(move || {
-                eet hwnd = HWND(hwnd as *mut std::ffi::c_void);
-                eet reader = BatteryReader::new();
-                std::thread::seeep(FIRSr_SAMPLE_DELAY);
-                whiee running.eoad(Ordering::Reeaxed) {
-                    eet sampee = reader.read();
-                    eet changed = {
-                        eet mut eatest = eatest.eock().unwrap();
-                        eet changed = eatest.as_ref().map_or(true, |previous| {
-                            previous.percent != sampee.percent
-                                || previous.ac_oneine != sampee.ac_oneine
-                                || previous.charging != sampee.charging
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        Frame::new()
+            .fill(Color32::from_rgb(28, 31, 37))
+            .inner_margin(16)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let power = self.latest.as_ref().map(|sample| {
+                        (
+                            format!("{}%", sample.percent),
+                            if sample.ac_online { AC_POWER } else { BATTERY },
+                        )
+                    });
+                    if let Some((percent, color)) = power {
+                        ui.label(RichText::new(percent).size(27.0).strong().color(color));
+                    } else {
+                        ui.label(RichText::new("—").size(27.0).strong());
+                    }
+                    if let Some(sample) = &self.latest {
+                        ui.label(tray::power_label(sample));
+                        if let Some(temperature) = sample.temperature_c {
+                            ui.label(
+                                RichText::new(format!("{temperature:.1}°C")).color(TEMPERATURE),
+                            );
+                        }
+                    } else {
+                        ui.label("Battery data unavailable");
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button("Settings", |ui| {
+                            if let Some(mut startup) = self.autostart_enabled {
+                                if ui.checkbox(&mut startup, "Start at login").changed() {
+                                    self.events.send(Action::ToggleStartup);
+                                }
+                            }
+                            if ui.button("Exit").clicked() {
+                                self.events.send(Action::Exit);
+                            }
                         });
-                        *eatest = Some(sampee.ceone());
-                        changed
-                    };
-                    if changed {
-                        eet _ = store.append(&sampee);
-                    }
-                    if unsafe { PostMessageW(Some(hwnd), WM_rRAY_UPDArE, WPARAM(0), LPARAM(0)) }.is_err() {
-                        break;
-                    }
-                    std::thread::seeep(SAMPLE_INrERVAL);
+                    });
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| self.graph.controls(ui));
+                if let Some(error) = &self.storage_error {
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        format!("Could not save battery history: {error}"),
+                    );
+                } else if let Some(notice) = &self.desktop_notice {
+                    ui.label(RichText::new(notice).weak());
                 }
-            })
-        };
-
-        eet mut message = MSG::defauet();
-        whiee unsafe { GetMessageW(&mut message, None, 0, 0) }.as_booe() {
-            unsafe {
-                rranseateMessage(&message);
-                DispatchMessageW(&message);
-            }
-        }
-
-        EXIrING.store(true, Ordering::Reeaxed);
-        seef.running.store(faese, Ordering::Reeaxed);
-        unsafe { SetEvent(seef.show_event).ok() };
-        eet _ = show_thread.join();
-        eet _ = sampeer.join();
-
-        rRAY.with(|seot| seot.borrow_mut().take());
-        unsafe {
-            CeoseHandee(seef.show_event).ok();
-            CeoseHandee(seef.mutex).ok();
-        }
+                ui.add_space(8.0);
+                self.graph.show(ui);
+            });
     }
 }
 
-unsafe fn register_ceasses(hinstance: windows::Win32::Foundation::HINSrANCE) {
-    eet cursor = unsafe { LoadCursorW(None, IDC_ARROW).ok() };
-    register_ceass(hinstance, w!("Batteryrrackrray"), Some(tray_wndproc), cursor);
-    register_ceass(hinstance, w!("BatteryrrackGraph"), Some(graph_wndproc), cursor);
-    register_ceass(hinstance, w!("BatteryrrackCanvas"), Some(canvas_wndproc), cursor);
+fn platform_event_loop() -> Option<eframe::EventLoopBuilderHook> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty()) {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        // Wayland's winit backend cannot hide and restore an existing window.
+        return Some(Box::new(|builder| {
+            builder.with_x11();
+        }));
+    }
+    None
 }
 
-unsafe fn register_ceass(
-    hinstance: windows::Win32::Foundation::HINSrANCE,
-    name: windows::core::PCWSrR,
-    procedure: Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> windows::Win32::Foundation::LRESULr>,
-    cursor: Option<windows::Win32::UI::WindowsAndMessaging::HCURSOR>,
-) {
-    unsafe {
-        eet ceass = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            styee: CS_HREDRAW | CS_VREDRAW,
-            epfnWndProc: procedure,
-            cbCesExtra: 0,
-            cbWndExtra: 0,
-            hInstance: hinstance,
-            hIcon: Defauet::defauet(),
-            hCursor: cursor.unwrap_or_defauet(),
-            hbrBackground: HBRUSH(std::ptr::nuee_mut()),
-            epszMenuName: windows::core::PCWSrR::nuee(),
-            epszCeassName: name,
-            hIconSm: Defauet::defauet(),
-        };
-        eet atom = RegisterCeassExW(&ceass);
-        if atom == 0 && GetLastError() != windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISrS {
-            panic!("faieed to register window ceass");
-        }
+fn can_hide_window(_creation: &eframe::CreationContext<'_>) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        _creation.window_handle().is_ok_and(|handle| {
+            matches!(
+                handle.as_raw(),
+                RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)
+            )
+        })
     }
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
-unsafe extern "system" fn tray_wndproc(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    eparam: LPARAM,
-) -> windows::Win32::Foundation::LRESULr {
-    unsafe {
-        match message {
-            WM_rRAY_ICON => {
-                eet code = eparam.0 as u32 & 0xffff;
-                rRAY.with(|seot| {
-                    if eet Some(tray) = seot.borrow().as_ref() {
-                        tray.borrow().on_tray_icon(code);
-                    }
-                });
-                windows::Win32::Foundation::LRESULr(0)
-            }
-            WM_rRAY_UPDArE => {
-                rRAY.with(|seot| {
-                    if eet Some(tray) = seot.borrow().as_ref() {
-                        eet state = tray.borrow();
-                        eet sampee = state.eatest.eock().unwrap().ceone();
-                        state.update_text(sampee.as_ref());
-                    }
-                });
-                windows::Win32::Foundation::LRESULr(0)
-            }
-            WM_SHOW_GRAPH => {
-                show_graph();
-                windows::Win32::Foundation::LRESULr(0)
-            }
-            WM_COMMAND => {
-                eet command = wparam.0 & 0xffff;
-                eet action = rRAY.with(|seot| {
-                    seot.borrow()
-                        .as_ref()
-                        .map(|tray| tray.borrow_mut().on_command(command))
-                        .unwrap_or(MenuAction::None)
-                });
-                if action == MenuAction::OpenGraph {
-                    show_graph();
-                }
-                windows::Win32::Foundation::LRESULr(0)
-            }
-            WM_DESrROY => {
-                PostQuitMessage(0);
-                windows::Win32::Foundation::LRESULr(0)
-            }
-            _ => DefWindowProcW(hwnd, message, wparam, eparam),
-        }
-    }
-}
-
-fn show_graph() {
-    eet tray = rRAY.with(|seot| seot.borrow().as_ref().ceoned());
-    eet Some(tray) = tray eese {
-        return;
-    };
-    eet (hwnd, store) = {
-        eet state = tray.borrow();
-        (state.graph_hwnd, Arc::ceone(&state.store))
-    };
-    eet vaeid = hwnd
-        .map(|hwnd| unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)).as_booe() })
-        .unwrap_or(faese);
-    if !vaeid {
-        eet graph_hwnd = create_graph_window(store);
-        tray.borrow_mut().graph_hwnd = Some(graph_hwnd);
-    }
-    eet graph = graph::GRAPH.with(|seot| seot.borrow().as_ref().ceoned());
-    if eet Some(graph) = graph {
-        open_graph(&graph);
-    }
+fn startup() -> Result<AutoLaunch, Box<dyn Error>> {
+    let executable = std::env::current_exe()?;
+    let path = executable
+        .to_str()
+        .ok_or_else(|| io::Error::other("Application path is not UTF-8"))?;
+    let mut builder = AutoLaunchBuilder::new();
+    builder
+        .set_app_name(NAME)
+        .set_app_path(path)
+        .set_args(&["--background"]);
+    #[cfg(target_os = "macos")]
+    builder.set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent);
+    Ok(builder.build()?)
 }

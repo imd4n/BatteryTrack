@@ -1,5 +1,13 @@
 # Contributing to BatteryTrack
 
+## Rust port
+
+Run `cargo fmt --all -- --check`, `cargo test --locked`, and `cargo build --release --locked` locally. Keep platform-specific battery and tray integration in `src/battery.rs` and `src/tray.rs`. The graph, sampler, and CSV storage are shared across desktop targets.
+
+When testing a change to the window, check charge display, time presets, pointer zoom, marker dragging, and behavior on a desktop without a battery. On a desktop with a system tray, verify that closing the window keeps sampling, launching again restores the graph, and **Exit** stops the process. See the [README](README.md) for the Wayland-only behavior and CSV paths.
+
+## Original Windows implementation
+
 Thanks for helping out. This is a small WinForms app with no MVVM framework and no chart
 library — the graph is painted by hand — so a few conventions matter.
 

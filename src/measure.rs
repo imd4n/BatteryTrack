@@ -30,9 +30,10 @@ pub struct MeasureOverlay {
 
 impl Default for MeasureOverlay {
     fn default() -> Self {
+        let now = Local::now();
         Self {
-            left_time: DateTime::<chrono::Utc>::MIN_UTC.with_timezone(&Local),
-            right_time: DateTime::<chrono::Utc>::MIN_UTC.with_timezone(&Local),
+            left_time: now,
+            right_time: now,
             samples: Vec::new(),
         }
     }
@@ -68,22 +69,11 @@ impl MeasureOverlay {
     }
 
     pub fn clamp(&mut self, view_start: DateTime<Local>, view_end: DateTime<Local>) {
-        if self.left_time < view_start {
-            self.left_time = view_start;
-        }
-        if self.right_time > view_end {
-            self.right_time = view_end;
-        }
-
-        if (self.right_time - self.left_time) >= MIN_WINDOW {
-            return;
-        }
-
-        if self.left_time + MIN_WINDOW <= view_end {
-            self.right_time = self.left_time + MIN_WINDOW;
-        } else {
-            self.left_time = view_end - MIN_WINDOW;
-        }
+        let width = (self.right_time - self.left_time)
+            .max(MIN_WINDOW)
+            .min(view_end - view_start);
+        self.left_time = self.left_time.clamp(view_start, view_end - width);
+        self.right_time = self.left_time + width;
     }
 
     pub fn hit_test(&self, x: i32, left_x: i32, right_x: i32, tolerance: i32) -> DragTarget {
@@ -107,7 +97,8 @@ impl MeasureOverlay {
         let start = nearest(&self.samples, self.left_time)?;
         let end = nearest(&self.samples, self.right_time)?;
 
-        let hours = (end.timestamp - start.timestamp).num_nanoseconds()? as f64 / 3_600_000_000_000.0;
+        let hours =
+            (end.timestamp - start.timestamp).num_nanoseconds()? as f64 / 3_600_000_000_000.0;
         if hours <= 0.0 {
             return None;
         }
@@ -144,9 +135,15 @@ fn hours_to_delta(hours: f64) -> Option<TimeDelta> {
 }
 
 fn nearest(samples: &[BatterySample], target: DateTime<Local>) -> Option<&BatterySample> {
-    samples
-        .iter()
-        .min_by_key(|sample| (sample.timestamp - target).num_nanoseconds().unwrap_or(i64::MAX).abs())
+    let index = samples.partition_point(|sample| sample.timestamp < target);
+    let before = index.checked_sub(1).and_then(|index| samples.get(index));
+    let after = samples.get(index);
+    match (before, after) {
+        (Some(before), Some(after)) if target - before.timestamp <= after.timestamp - target => {
+            Some(before)
+        }
+        (before, after) => after.or(before),
+    }
 }
 
 #[cfg(test)]
@@ -193,7 +190,10 @@ mod tests {
         let samples = [sample(0, 100), sample(15, 90), sample(45, 70)];
         overlay.set_samples(&samples);
         assert_eq!(overlay.right_time, samples[2].timestamp);
-        assert_eq!(overlay.left_time, samples[2].timestamp - TimeDelta::minutes(30));
+        assert_eq!(
+            overlay.left_time,
+            samples[2].timestamp - TimeDelta::minutes(30)
+        );
     }
 
     #[test]
