@@ -1,6 +1,6 @@
 [package]
 name = "batterytrack"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Desktop tray app that records and charts battery level, power state and temperature"

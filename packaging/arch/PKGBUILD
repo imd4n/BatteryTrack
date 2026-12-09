@@ -1,5 +1,5 @@
 pkgname=batterytrack
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Record battery level, power state and temperature and view their history'
 arch=('x86_64')
