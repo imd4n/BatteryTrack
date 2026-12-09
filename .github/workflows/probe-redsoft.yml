@@ -3,7 +3,9 @@ name: Probe RU infrastructure
 on:
   push:
     branches: [ci/probe-redsoft]
-    paths: [.github/workflows/probe-redsoft.yml]
+    paths:
+      - .github/workflows/probe-redsoft.yml
+      - packaging/russian/trust-redos-registry.sh
   workflow_dispatch:
 
 permissions:
@@ -20,8 +22,6 @@ jobs:
         mirror:
           - name: Yandex
             url: https://mirror.yandex.ru/altlinux
-          - name: HEAnet
-            url: https://ftp.heanet.ie/mirrors/ftp.altlinux.org
           - name: ALT
             url: https://ftp.altlinux.org/pub/distributions/ALTLinux
     steps:
@@ -39,7 +39,9 @@ jobs:
         env:
           MIRROR: ${{ matrix.mirror.url }}
         run: |
-          docker run --rm --env MIRROR docker.io/library/alt:p11 bash -euc '
+          docker run --rm --env MIRROR \
+            --volume /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro \
+            docker.io/library/alt:p11 bash -euc '
             printf "rpm [p11] %s p11/branch/%s classic\n" \
               "$MIRROR" x86_64 "$MIRROR" noarch > /etc/apt/sources.list
             apt_flags=(-o Dir::Etc::SourceParts=- -o Acquire::Retries=1)
@@ -54,17 +56,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Fetch vendor CA chain and pull RED OS
         run: |
-          for ca in root sub; do
-            curl --proto '=https' -fsSL --max-time 30 \
-              "https://gu-st.ru/content/lending/russian_trusted_${ca}_ca_pem.crt" \
-              -o "$RUNNER_TEMP/ru-$ca.crt"
-            openssl x509 -in "$RUNNER_TEMP/ru-$ca.crt" -noout -subject -fingerprint -sha256
-          done
-          sudo install -d /etc/docker/certs.d/registry.red-soft.ru
-          cat "$RUNNER_TEMP/ru-root.crt" "$RUNNER_TEMP/ru-sub.crt" |
-            sudo tee /etc/docker/certs.d/registry.red-soft.ru/ca.crt >/dev/null
-          sudo systemctl restart docker
+          bash packaging/russian/trust-redos-registry.sh
           docker pull registry.red-soft.ru/ubi8/ubi:latest
           docker run --rm registry.red-soft.ru/ubi8/ubi:latest rpm -q glibc rpm
