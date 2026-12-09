@@ -8,7 +8,7 @@ BatteryTrack records battery level, power state, and temperature (when available
 
 ## Linux packages
 
-The [Arch Linux workflow](https://github.com/imd4n/BatteryTrack/actions/workflows/package-arch.yml) and the [Russian Linux distributions workflow](https://github.com/imd4n/BatteryTrack/actions/workflows/package-russian-linux.yml) build x86_64 packages on pushes and pull requests to `rust-port`. Download the package from the run's **Artifacts** section, or get it from the assets of a version release. Each package installs a BatteryTrack entry in the desktop application menu.
+The [BatteryTrack workflow](https://github.com/imd4n/BatteryTrack/actions/workflows/rust-ci.yml) builds x86_64 packages for Arch Linux and the supported Russian distributions on pushes and pull requests to `rust-port`. Download the package from the run's **Artifacts** section, or get it from the assets of a version release. Each package installs a BatteryTrack entry in the desktop application menu.
 
 | Distribution | File | Install a downloaded package |
 | --- | --- | --- |

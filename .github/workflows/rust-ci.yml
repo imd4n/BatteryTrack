@@ -1,4 +1,4 @@
-name: Rust CI
+name: Build and package BatteryTrack
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     tags: ['v*']
   pull_request:
     branches: [rust-port]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -82,14 +83,159 @@ jobs:
           if-no-files-found: error
 
   arch-package:
-    name: Build Arch Linux package
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    uses: ./.github/workflows/package-arch.yml
+    name: Arch Linux x86_64
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Prepare Arch build environment
+        run: pacman -Syu --needed --noconfirm git desktop-file-utils
+
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build native package
+        run: |
+          build_dir=$(mktemp -d)
+          useradd --create-home builder
+          cp packaging/arch/PKGBUILD "$build_dir/PKGBUILD"
+          git -c safe.directory="$GITHUB_WORKSPACE" archive --format=tar.gz --prefix=batterytrack/ \
+            --output="$build_dir/batterytrack-source.tar.gz" HEAD
+          chown -R builder:builder "$build_dir"
+
+          cd "$build_dir"
+          source_info=$(runuser -u builder -- makepkg --printsrcinfo)
+          mapfile -t dependencies < <(awk '$1 == "depends" || $1 == "makedepends" {print $3}' <<< "$source_info")
+          pacman -S --needed --noconfirm -- "${dependencies[@]}"
+          runuser -u builder -- makepkg --noconfirm --clean
+
+          shopt -s nullglob
+          packages=(batterytrack-*-x86_64.pkg.tar.zst)
+          test "${#packages[@]}" -eq 1
+          install -Dm644 "${packages[0]}" "$GITHUB_WORKSPACE/dist/${packages[0]}"
+
+      - name: Verify package installation
+        run: |
+          pacman -U --noconfirm dist/batterytrack-*-x86_64.pkg.tar.zst
+          pacman -Qk batterytrack
+          test -x /usr/bin/batterytrack
+          test -r /usr/share/icons/hicolor/256x256/apps/io.github.imd4n.BatteryTrack.png
+          desktop-file-validate /usr/share/applications/io.github.imd4n.BatteryTrack.desktop
+          libraries=$(ldd -r /usr/bin/batterytrack 2>&1)
+          printf '%s\n' "$libraries"
+          if [[ $libraries == *'not found'* || $libraries == *'undefined symbol'* ]]; then
+            exit 1
+          fi
+
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: BatteryTrack-arch-x64
+          path: dist/batterytrack-*-x86_64.pkg.tar.zst
+          if-no-files-found: error
+
+  russian-build:
+    name: Build and test against glibc 2.36
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build on Debian 12
+        run: |
+          mkdir -p "$RUNNER_TEMP/batterytrack-russian-build"
+          docker run --rm --platform linux/amd64 --user 0:0 \
+            --volume "$GITHUB_WORKSPACE:/source:ro" \
+            --volume "$RUNNER_TEMP/batterytrack-russian-build:/output" \
+            --workdir /source \
+            --env CARGO_TARGET_DIR=/tmp/batterytrack-target \
+            docker.io/library/rust:1-bookworm bash -euc '
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                libgl1-mesa-dev libwayland-dev libxkbcommon-dev pkg-config
+              cargo test --locked
+              cargo build --release --locked
+              install -m 755 "$CARGO_TARGET_DIR/release/batterytrack" /output/batterytrack
+            '
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: batterytrack-russian-binary
+          path: ${{ runner.temp }}/batterytrack-russian-build/batterytrack
+          if-no-files-found: error
+          retention-days: 1
 
   russian-packages:
-    name: Build packages for Russian Linux distributions
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    uses: ./.github/workflows/package-russian-linux.yml
+    name: ${{ matrix.distribution }} x86_64
+    needs: russian-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distribution: Astra Linux SE 1.8
+            package: astra18
+            image: registry.astralinux.ru/library/astra/ubi18:latest
+            extension: deb
+          - distribution: ALT Linux p11
+            package: alt-p11
+            image: docker.io/library/alt:p11
+            extension: rpm
+          - distribution: RED OS 8
+            package: redos8
+            image: registry.red-soft.ru/ubi8/ubi:latest
+            extension: rpm
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: batterytrack-russian-binary
+          path: ${{ runner.temp }}/batterytrack-russian-build
+
+      - name: Trust the RED OS registry on this runner
+        if: matrix.package == 'redos8'
+        run: bash packaging/russian/trust-redos-registry.sh
+
+      - name: Assemble and install package in the distribution's container
+        env:
+          DISTRIBUTION: ${{ matrix.package }}
+          PACKAGE_IMAGE: ${{ matrix.image }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/batterytrack-russian-packages"
+          container_options=(--rm --platform linux/amd64 --user 0:0)
+          if [[ "$DISTRIBUTION" == alt-p11 ]]; then
+            container_options+=(--volume /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro)
+          fi
+          docker run "${container_options[@]}" \
+            --volume "$GITHUB_WORKSPACE:/source:ro" \
+            --volume "$RUNNER_TEMP/batterytrack-russian-build:/input:ro" \
+            --volume "$RUNNER_TEMP/batterytrack-russian-packages:/packages" \
+            --entrypoint /bin/bash "$PACKAGE_IMAGE" \
+            /source/packaging/russian/package.sh build "$DISTRIBUTION"
+          docker run "${container_options[@]}" \
+            --volume "$GITHUB_WORKSPACE/packaging/russian:/scripts:ro" \
+            --volume "$RUNNER_TEMP/batterytrack-russian-packages:/packages:ro" \
+            --entrypoint /bin/bash "$PACKAGE_IMAGE" \
+            /scripts/package.sh verify "$DISTRIBUTION"
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: BatteryTrack-russian-${{ matrix.package }}-x64
+          path: ${{ runner.temp }}/batterytrack-russian-packages/*.${{ matrix.extension }}
+          if-no-files-found: error
 
   publish:
     name: Publish GitHub release
