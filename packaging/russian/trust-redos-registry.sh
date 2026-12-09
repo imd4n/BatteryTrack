@@ -25,6 +25,13 @@ test "${fingerprint#*=}" = '21:55:78:50:36:C9:00:DB:B5:F1:BB:2A:15:69:C8:0C:55:5
 openssl verify -no-CApath -no-CAstore -CAfile "$certificates/root.crt" \
     "$certificates/sub.crt" "$certificates/sub-2024.crt"
 
+# This is a disposable GitHub-hosted runner. The daemon also uses the system store.
+for ca in root sub sub-2024; do
+    sudo install -m 644 "$certificates/$ca.crt" \
+        "/usr/local/share/ca-certificates/redos-registry-$ca.crt"
+done
+sudo update-ca-certificates
+
 registry_config=/etc/docker/certs.d/registry.red-soft.ru
 sudo install -d "$registry_config"
 cat "$certificates/root.crt" "$certificates/sub.crt" "$certificates/sub-2024.crt" |
