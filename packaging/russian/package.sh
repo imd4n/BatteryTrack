@@ -8,7 +8,8 @@ distribution=$2
 app_id=io.github.imd4n.BatteryTrack
 
 alt_apt() {
-    apt-get -o Dir::Etc::SourceParts=- -o Acquire::Retries=2 "$@"
+    apt-get -o Dir::Etc::SourceParts=- -o Acquire::Retries=2 \
+        -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt "$@"
 }
 
 update_alt_repositories() {
