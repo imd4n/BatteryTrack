@@ -6,6 +6,7 @@ mod icons;
 mod measure;
 mod model;
 mod sampler;
+mod startup;
 mod store;
 mod tray;
 
@@ -17,12 +18,12 @@ use std::{
     sync::{mpsc, Arc},
 };
 
-use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 use eframe::egui::{self, Color32, Context, Frame, RichText, ViewportBuilder, ViewportCommand};
 
 use graph::{Graph, AC_POWER, BATTERY, TEMPERATURE};
 use model::BatterySample;
 use sampler::Sampler;
+use startup::Startup;
 use store::SampleStore;
 use tray::{Action, Events, Tray};
 
@@ -80,7 +81,7 @@ struct App {
     tray_initialized: bool,
     can_hide_window: bool,
     start_in_tray: bool,
-    startup: Option<AutoLaunch>,
+    startup: Option<Startup>,
     autostart_enabled: Option<bool>,
     storage_error: Option<String>,
     desktop_notice: Option<String>,
@@ -105,7 +106,7 @@ impl App {
         };
         let latest = store.latest().cloned();
         let sampling = Sampler::start(store, activation, events.clone())?;
-        let startup = startup().ok();
+        let startup = Startup::new().ok();
         let autostart_enabled = startup
             .as_ref()
             .and_then(|startup| startup.is_enabled().ok());
@@ -318,19 +319,4 @@ fn can_hide_window(_creation: &eframe::CreationContext<'_>) -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     true
-}
-
-fn startup() -> Result<AutoLaunch, Box<dyn Error>> {
-    let executable = std::env::current_exe()?;
-    let path = executable
-        .to_str()
-        .ok_or_else(|| io::Error::other("Application path is not UTF-8"))?;
-    let mut builder = AutoLaunchBuilder::new();
-    builder
-        .set_app_name(NAME)
-        .set_app_path(path)
-        .set_args(&["--background"]);
-    #[cfg(target_os = "macos")]
-    builder.set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent);
-    Ok(builder.build()?)
 }
