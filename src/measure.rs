@@ -69,18 +69,18 @@ impl MeasureOverlay {
     }
 
     pub fn clamp(&mut self, view_start: DateTime<Local>, view_end: DateTime<Local>) {
-        let width = (self.right_time - self.left_time)
-            .max(MIN_WINDOW)
-            .min(view_end - view_start);
-        self.left_time = self.left_time.clamp(view_start, view_end - width);
-        self.right_time = self.left_time + width;
+        let minimum = MIN_WINDOW.min(view_end - view_start);
+        self.left_time = self.left_time.clamp(view_start, view_end - minimum);
+        self.right_time = self.right_time.clamp(self.left_time + minimum, view_end);
     }
 
     pub fn hit_test(&self, x: i32, left_x: i32, right_x: i32, tolerance: i32) -> DragTarget {
-        if (x - left_x).abs() <= tolerance {
+        let left = (x - left_x).abs();
+        let right = (x - right_x).abs();
+        if left <= tolerance && (left < right || (left == right && x <= left_x)) {
             return DragTarget::Left;
         }
-        if (x - right_x).abs() <= tolerance {
+        if right <= tolerance {
             return DragTarget::Right;
         }
         if x > left_x && x < right_x {
@@ -213,6 +213,8 @@ mod tests {
         let overlay = MeasureOverlay::default();
         assert_eq!(overlay.hit_test(100, 100, 200, 8), DragTarget::Left);
         assert_eq!(overlay.hit_test(200, 100, 200, 8), DragTarget::Right);
+        assert_eq!(overlay.hit_test(103, 100, 103, 8), DragTarget::Right);
+        assert_eq!(overlay.hit_test(101, 100, 100, 8), DragTarget::Right);
         assert_eq!(overlay.hit_test(150, 100, 200, 8), DragTarget::Region);
         assert_eq!(overlay.hit_test(50, 100, 200, 8), DragTarget::None);
     }
