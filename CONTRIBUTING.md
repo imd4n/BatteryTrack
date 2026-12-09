@@ -6,7 +6,7 @@ Run `cargo fmt --all -- --check`, `cargo test --locked`, and `cargo build --rele
 
 When testing a change to the window, check charge display, time presets, pointer zoom, marker dragging, and behavior on a desktop without a battery. On a desktop with a system tray, verify that closing the window keeps sampling, launching again restores the graph, and **Exit** stops the process. See the [README](README.md) for the Wayland-only behavior and CSV paths.
 
-Push a version tag such as `v0.1.0` to publish a release. GitHub Actions attaches the three platform archives once all builds and tests pass.
+Push a new version tag matching `Cargo.toml` to publish a release. GitHub Actions attaches the three platform archives and the Linux distribution packages once their builds and tests pass. The packaging workflows also upload artifacts on `rust-port` branch and pull request runs.
 
 ## Original Windows implementation
 

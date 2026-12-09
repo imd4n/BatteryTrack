@@ -6,6 +6,17 @@ BatteryTrack records battery level, power state, and temperature (when available
 
 ![Battery graph in the original Windows app](docs/graph-example.png)
 
+## Linux packages
+
+The [Arch Linux workflow](https://github.com/imd4n/BatteryTrack/actions/workflows/package-arch.yml) and the [Russian Linux distributions workflow](https://github.com/imd4n/BatteryTrack/actions/workflows/package-russian-linux.yml) build x86_64 packages on pushes and pull requests to `rust-port`. Download the package from the run's **Artifacts** section, or get it from the assets of a version release. Each package installs a BatteryTrack entry in the desktop application menu.
+
+| Distribution | File | Install a downloaded package |
+| --- | --- | --- |
+| Arch Linux | `batterytrack-…-x86_64.pkg.tar.zst` | `sudo pacman -U ./batterytrack-*.pkg.tar.zst` |
+| Astra Linux SE 1.8 | `batterytrack_…+astra18_amd64.deb` | `sudo apt install ./batterytrack_*+astra18_amd64.deb` |
+| ALT Linux p11 | `batterytrack-….altp11.x86_64.rpm` | `sudo apt-get install ./batterytrack-*.altp11.x86_64.rpm` |
+| RED OS 8 | `batterytrack-….redos8.x86_64.rpm` | `sudo dnf install ./batterytrack-*.redos8.x86_64.rpm` |
+
 ## Build and run
 
 Install stable Rust and run these commands from the repository root.

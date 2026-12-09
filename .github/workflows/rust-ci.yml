@@ -81,10 +81,20 @@ jobs:
           path: dist/${{ matrix.archive }}
           if-no-files-found: error
 
+  arch-package:
+    name: Build Arch Linux package
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: ./.github/workflows/package-arch.yml
+
+  russian-packages:
+    name: Build packages for Russian Linux distributions
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: ./.github/workflows/package-russian-linux.yml
+
   publish:
     name: Publish GitHub release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: desktop
+    needs: [desktop, arch-package, russian-packages]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -108,6 +118,10 @@ jobs:
             release/BatteryTrack-windows-x64.zip
             release/BatteryTrack-linux-x64.tar.gz
             release/BatteryTrack-macos-arm64.tar.gz
+            release/batterytrack-*.pkg.tar.zst
+            release/batterytrack_*+astra18_amd64.deb
+            release/batterytrack-*.altp11.x86_64.rpm
+            release/batterytrack-*.redos8.x86_64.rpm
           )
           for archive in "${archives[@]}"; do
             test -s "$archive"
