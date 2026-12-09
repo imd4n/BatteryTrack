@@ -1,6 +1,8 @@
 name: Probe RU infrastructure
 
 on:
+  push:
+    branches: [ci/probe-redsoft]
   workflow_dispatch:
 
 permissions:
