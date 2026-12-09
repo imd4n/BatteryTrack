@@ -7,6 +7,17 @@ mode=$1
 distribution=$2
 app_id=io.github.imd4n.BatteryTrack
 
+alt_apt() {
+    apt-get -o Dir::Etc::SourceParts=- -o Acquire::Retries=2 "$@"
+}
+
+update_alt_repositories() {
+    # The x86_64 build has no dependencies on the multilib repository.
+    printf 'rpm [p11] https://mirror.yandex.ru/altlinux p11/branch/%s classic\n' \
+        x86_64 noarch > /etc/apt/sources.list
+    alt_apt update
+}
+
 build_deb() {
     local work=$1 version=$2
     local root="$work/deb"
@@ -78,8 +89,8 @@ case "$mode" in
                 build_deb "$work" "$version"
                 ;;
             alt-p11)
-                apt-get update
-                apt-get install -y rpm-build
+                update_alt_repositories
+                alt_apt install -y rpm-build
                 build_rpm "$work" "$version" 1.altp11
                 ;;
             redos8)
@@ -99,8 +110,8 @@ case "$mode" in
                 apt-get install -y --no-install-recommends /packages/batterytrack_*_amd64.deb
                 ;;
             alt-p11)
-                apt-get update
-                apt-get install -y /packages/batterytrack-*.altp11.x86_64.rpm
+                update_alt_repositories
+                alt_apt install -y /packages/batterytrack-*.altp11.x86_64.rpm
                 ;;
             redos8)
                 dnf install -y /packages/batterytrack-*.redos8.x86_64.rpm
