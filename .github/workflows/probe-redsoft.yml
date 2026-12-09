@@ -9,66 +9,50 @@ permissions:
   contents: read
 
 jobs:
-  probe:
+  alt:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Fetch the Russian trusted CAs and check them against the registry leaf
+      - name: Baseline, the mirror ALT ships in its image
         run: |
-          curl -fsSLk --max-time 30 https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o /tmp/ru-root.crt
-          curl -fsSLk --max-time 30 https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt -o /tmp/ru-sub.crt
-          timeout 40 openssl s_client -connect registry.red-soft.ru:443 -servername registry.red-soft.ru \
-            -showcerts </dev/null 2>/dev/null | awk '/BEGIN CERT/,/END CERT/' > /tmp/leaf.pem
-          echo "== verify leaf against the Russian CAs =="
-          openssl verify -CAfile /tmp/ru-root.crt -untrusted /tmp/ru-sub.crt /tmp/leaf.pem 2>&1 || true
-          echo "== docker daemon =="
-          docker version --format 'client={{.Client.Version}} server={{.Server.Version}}' 2>&1 || true
-          sudo systemctl show docker -p ExecStart --value 2>&1 || true
+          docker pull -q docker.io/library/alt:p11 >/dev/null
+          echo "== apt-get update on ftp.altlinux.org =="
+          timeout 200 docker run --rm docker.io/library/alt:p11 bash -c '
+            time timeout 180 apt-get update 2>&1 | tail -4
+          ' || echo "BASELINE-TIMEOUT rc=$?"
 
-      - name: Pull with skopeo, which can skip verification of the registry certificate
+      - name: Package list throughput per mirror
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq skopeo >/dev/null
-          echo "== skopeo copy =="
-          time timeout 900 skopeo copy --src-tls-verify=false \
-            docker://registry.red-soft.ru/ubi8/ubi:latest docker-archive:/tmp/redos8.tar 2>&1 | tail -20 || echo "SKOPEO-FAILED rc=$?"
-          ls -lh /tmp/redos8.tar 2>&1 || true
-
-      - name: Pull with the CAs in the system store
-        run: |
-          sudo cp /tmp/ru-root.crt /usr/local/share/ca-certificates/russian-trusted-root.crt
-          sudo cp /tmp/ru-sub.crt /usr/local/share/ca-certificates/russian-trusted-sub.crt
-          sudo update-ca-certificates >/dev/null 2>&1 || true
-          sudo mkdir -p /etc/docker/certs.d/registry.red-soft.ru
-          cat /tmp/ru-root.crt /tmp/ru-sub.crt | sudo tee /etc/docker/certs.d/registry.red-soft.ru/ca.crt >/dev/null
-          sudo systemctl restart docker
-          sleep 3
-          time timeout 900 docker pull -q registry.red-soft.ru/ubi8/ubi:latest 2>&1 || echo "DAEMON-PULL-FAILED rc=$?"
-
-      - name: Inspect the RED OS image
-        run: |
-          if ! docker image inspect registry.red-soft.ru/ubi8/ubi:latest >/dev/null 2>&1; then
-            if test -s /tmp/redos8.tar; then
-              docker load -i /tmp/redos8.tar 2>&1 | tail -2
-            fi
-          fi
-          docker image inspect --format 'size={{.Size}} created={{.Created}}' registry.red-soft.ru/ubi8/ubi:latest 2>&1 || true
-          timeout 600 docker run --rm --platform linux/amd64 registry.red-soft.ru/ubi8/ubi:latest bash -c '
-            head -3 /etc/os-release
-            rpm -q glibc rpm
-            ls /etc/yum.repos.d/ 2>/dev/null
-            grep -rhoE "https?://[a-z0-9./-]+" /etc/yum.repos.d/ 2>/dev/null | sort -u | head
-            time timeout 300 dnf -y install rpm-build 2>&1 | tail -8
-            rpmbuild --version 2>&1
-          ' || echo "INSPECT-FAILED rc=$?"
-
-      - name: ALT Linux repository sources and throughput
-        run: |
-          docker pull -q docker.io/library/alt:p11 >/dev/null 2>&1 || true
-          docker run --rm docker.io/library/alt:p11 sh -c 'cat /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null' || true
-          for url in \
-            "http://ftp.altlinux.org/pub/distributions/ALTLinux/p11/branch/x86_64/base/release" \
-            "https://mirror.yandex.ru/altlinux/p11/branch/x86_64/base/release" ; do
-            echo "== $url =="
-            timeout 40 curl -sS -o /dev/null -w 'http=%{http_code} bytes=%{size_download} speed=%{speed_download}B/s time=%{time_total}s\n' --max-time 35 "$url" 2>&1 || echo "failed rc=$?"
+          for base in \
+            http://ftp.altlinux.org/pub/distributions/ALTLinux \
+            http://ftp.heanet.ie/mirrors/ftp.altlinux.org \
+            https://mirror.yandex.ru/altlinux ; do
+            for file in pkglist pkglist.xz; do
+              url="$base/p11/branch/x86_64/classic/$file"
+              code=$(curl -sS -o /dev/null -I -w '%{http_code}' --max-time 20 "$url" 2>/dev/null || echo err)
+              echo "HEAD $code $url"
+              if test "$code" = 200; then
+                curl -sS -o /dev/null -r 0-5000000 \
+                  -w "  range bytes=%{size_download} speed=%{speed_download}B/s time=%{time_total}s\n" \
+                  --max-time 60 "$url" 2>&1 || echo "  failed rc=$?"
+              fi
+            done
           done
+
+      - name: apt-get update through the Irish mirror
+        run: |
+          timeout 400 docker run --rm docker.io/library/alt:p11 bash -c '
+            sed -i "s|http://ftp.altlinux.org/pub/distributions/ALTLinux|http://ftp.heanet.ie/mirrors/ftp.altlinux.org|g" /etc/apt/sources.list
+            grep -E "^rpm" /etc/apt/sources.list
+            time timeout 380 apt-get update 2>&1 | tail -6
+            time timeout 380 apt-get install -y --no-install-recommends rpm-build 2>&1 | tail -4
+            rpmbuild --version
+          ' || echo "HEANET-FAILED rc=$?"
+
+      - name: apt-get update through the Yandex mirror
+        run: |
+          timeout 400 docker run --rm docker.io/library/alt:p11 bash -c '
+            sed -i "s|http://ftp.altlinux.org/pub/distributions/ALTLinux|https://mirror.yandex.ru/altlinux|g" /etc/apt/sources.list
+            grep -E "^rpm" /etc/apt/sources.list
+            time timeout 380 apt-get update 2>&1 | tail -6
+          ' || echo "YANDEX-FAILED rc=$?"
