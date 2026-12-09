@@ -5,6 +5,7 @@ on:
     branches: [ci/probe-redsoft]
     paths:
       - .github/workflows/probe-redsoft.yml
+      - packaging/russian/trust-redos-registry.sh
   workflow_dispatch:
 
 permissions:
