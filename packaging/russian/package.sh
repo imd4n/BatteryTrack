@@ -71,10 +71,14 @@ verify_installed() {
     test -s "/usr/share/applications/$app_id.desktop"
     test -s "/usr/share/icons/hicolor/256x256/apps/$app_id.png"
 
-    # The package manager verifies declared dependencies. Check linked symbols
-    # as well so an incompatible glibc version fails before upload.
+    # Trace library resolution and relocations with the loader itself. Minimal
+    # containers can have the loader without its ldd wrapper.
     local dependencies
-    dependencies=$(ldd -r /usr/bin/batterytrack 2>&1)
+    if ! dependencies=$(LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=yes \
+        /lib64/ld-linux-x86-64.so.2 /usr/bin/batterytrack 2>&1); then
+        printf '%s\n' "$dependencies" >&2
+        return 1
+    fi
     printf '%s\n' "$dependencies"
     if [[ $dependencies == *'not found'* || $dependencies == *'undefined symbol'* ]]; then
         return 1
