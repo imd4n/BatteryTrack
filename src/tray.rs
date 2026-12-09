@@ -27,13 +27,19 @@ impl Events {
     }
 }
 
+pub const STARTUP_LABEL: &str = if cfg!(windows) {
+    "Start with Windows"
+} else {
+    "Start at login"
+};
+
 pub fn power_label(sample: &BatterySample) -> &'static str {
     if sample.charging {
-        "Charging"
+        "charging"
     } else if sample.ac_online {
-        "Plugged in"
+        "plugged in"
     } else {
-        "On battery"
+        "on battery"
     }
 }
 
@@ -41,10 +47,18 @@ fn description(sample: Option<&BatterySample>) -> String {
     let Some(sample) = sample else {
         return "Battery data unavailable".into();
     };
-    let mut label = format!("{}% · {}", sample.percent, power_label(sample));
+    let mut label = format!("{}%", sample.percent);
     if let Some(temperature) = sample.temperature_c {
         label.push_str(&format!(" · {temperature:.1}°C"));
     }
+    let state = if sample.charging {
+        "charging"
+    } else if sample.ac_online {
+        "plugged"
+    } else {
+        "discharging"
+    };
+    label.push_str(&format!(" ({state})"));
     label
 }
 
@@ -140,8 +154,9 @@ mod platform {
                     ..Default::default()
                 }
                 .into(),
+                MenuItem::Separator,
                 CheckmarkItem {
-                    label: "Start at login".into(),
+                    label: STARTUP_LABEL.into(),
                     checked: self.startup.unwrap_or(false),
                     enabled: self.startup.is_some(),
                     activate: Box::new(|tray: &mut Self| tray.events.send(Action::ToggleStartup)),
@@ -184,7 +199,7 @@ mod platform {
             let menu = Menu::new();
             let open = MenuItem::new("Open graph", true, None);
             let startup_item = CheckMenuItem::new(
-                "Start at login",
+                STARTUP_LABEL,
                 startup.is_some(),
                 startup.unwrap_or(false),
                 None,
@@ -192,13 +207,14 @@ mod platform {
             let exit = MenuItem::new("Exit", true, None);
             menu.append_items(&[
                 &open,
+                &PredefinedMenuItem::separator(),
                 &startup_item,
                 &PredefinedMenuItem::separator(),
                 &exit,
             ])?;
 
             let icon = TrayIconBuilder::new()
-                .with_tooltip(format!("BatteryTrack · {}", description(None)))
+                .with_tooltip(format!("BatteryTrack: {}", description(None)))
                 .with_icon(Icon::from_rgba(
                     icons::battery_rgba(None),
                     icons::SIZE,
@@ -244,7 +260,7 @@ mod platform {
             }
             let _ = self
                 .icon
-                .set_tooltip(Some(format!("BatteryTrack · {}", description(sample))));
+                .set_tooltip(Some(format!("BatteryTrack: {}", description(sample))));
             self.startup.set_checked(startup.unwrap_or(false));
             self.startup.set_enabled(startup.is_some());
         }

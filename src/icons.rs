@@ -20,23 +20,22 @@ pub const SIZE: u32 = 32;
 pub fn battery_rgba(percent: Option<i32>) -> Vec<u8> {
     let pixels = SIZE as usize;
     let mut image = Vec::with_capacity(pixels * pixels * 4);
-    let fill = percent.unwrap_or(0).clamp(0, 100) as usize * 18 / 100;
-    let color = match percent {
-        Some(0..=20) => [255, 90, 80, 255],
-        Some(21..=50) => [255, 190, 70, 255],
+    let level = percent.unwrap_or(0).clamp(0, 100) as usize / 10 * 10;
+    let fill = level / 5;
+    let color = match level {
+        0..=20 => [255, 90, 80, 255],
+        21..=50 => [255, 190, 70, 255],
         _ => [90, 210, 120, 255],
     };
     for y in 0..pixels {
         for x in 0..pixels {
-            let body = (3..25).contains(&x) && (9..23).contains(&y);
-            let edge = body && (!(5..23).contains(&x) || !(11..21).contains(&y));
-            let nub = (25..29).contains(&x) && (13..19).contains(&y);
-            let pixel = if edge || nub {
-                [210, 216, 225, 255]
-            } else if (5..5 + fill).contains(&x) && (11..21).contains(&y) {
+            let body = (2..26).contains(&x) && (8..24).contains(&y);
+            let edge = body && (!(4..24).contains(&x) || !(10..22).contains(&y));
+            let nub = (26..29).contains(&x) && (13..19).contains(&y);
+            let pixel = if (5..5 + fill).contains(&x) && (11..21).contains(&y) {
                 color
-            } else if body {
-                [38, 42, 48, 255]
+            } else if edge || nub {
+                [255; 4]
             } else {
                 [0; 4]
             };

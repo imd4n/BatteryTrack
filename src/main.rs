@@ -30,7 +30,12 @@ use tray::{Action, Events, Tray};
 const NAME: &str = "BatteryTrack";
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let background = std::env::args_os().skip(1).any(|arg| arg == "--background");
+    let mut background = false;
+    let mut open = false;
+    for arg in std::env::args_os().skip(1) {
+        background |= arg == "--background";
+        open |= arg == "--open";
+    }
     let data_dir = dirs::data_local_dir()
         .ok_or_else(|| io::Error::other("Could not locate the local application data directory"))?
         .join(NAME);
@@ -44,7 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     match locks.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
-            if !background {
+            if open || !background {
                 File::create(activation)?;
             }
             return Ok(());
@@ -66,7 +71,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     eframe::run_native(
         NAME,
         options,
-        Box::new(move |creation| Ok(Box::new(App::new(creation, store, activation, background)?))),
+        Box::new(move |creation| Ok(Box::new(App::new(creation, store, activation, !open)?))),
     )?;
     Ok(())
 }
@@ -246,7 +251,7 @@ impl eframe::App for App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.menu_button("Settings", |ui| {
                             if let Some(mut startup) = self.autostart_enabled {
-                                if ui.checkbox(&mut startup, "Start at login").changed() {
+                                if ui.checkbox(&mut startup, tray::STARTUP_LABEL).changed() {
                                     self.events.send(Action::ToggleStartup);
                                 }
                             }

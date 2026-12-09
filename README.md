@@ -26,8 +26,8 @@ sudo apt install build-essential pkg-config libgl1-mesa-dev libwayland-dev libxk
 - Select **4 hr**, **12 hr**, **24 hr**, or **7 days**, or zoom around the pointer with the scroll wheel.
 - Drag either green marker or the area between them to measure charge change, rate, and estimated time to empty or full.
 - Cyan denotes battery power and pink denotes external power. The temperature axis appears when readings are available. The graph breaks lines between samples more than five minutes apart.
-- With a system tray, closing the window leaves sampling active. Choose **Open graph** in the tray or launch BatteryTrack again to show it. Choose **Exit** to stop sampling.
-- **Start at login** is available in the tray and window settings. Keep the executable at the same path after enabling it.
+- With a system tray that supports hiding the window, BatteryTrack starts in the tray and keeps sampling after you close the graph. Choose **Open graph** in the tray or launch BatteryTrack again to show it. Start with `--open` to show the graph on the first launch. Choose **Exit** to stop sampling.
+- **Start at login** (**Start with Windows** on Windows) is available in the tray and window settings. Keep the executable at the same path after enabling it.
 
 On Linux, the tray uses StatusNotifierItem. The app uses X11 or XWayland when available to support hiding and reopening the window from the tray. On a Wayland-only session or when the desktop has no tray, keep the window open or minimized to continue recording.
 
