@@ -3,6 +3,7 @@ name: Probe RU infrastructure
 on:
   push:
     branches: [ci/probe-redsoft]
+    paths: [.github/workflows/probe-redsoft.yml]
   workflow_dispatch:
 
 permissions:
@@ -10,49 +11,60 @@ permissions:
 
 jobs:
   alt:
+    name: ALT p11 / ${{ matrix.mirror.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        mirror:
+          - name: Yandex
+            url: https://mirror.yandex.ru/altlinux
+          - name: HEAnet
+            url: https://ftp.heanet.ie/mirrors/ftp.altlinux.org
+          - name: ALT
+            url: https://ftp.altlinux.org/pub/distributions/ALTLinux
     steps:
-      - name: Baseline, the mirror ALT ships in its image
+      - name: Check index downloads
+        env:
+          MIRROR: ${{ matrix.mirror.url }}
         run: |
-          docker pull -q docker.io/library/alt:p11 >/dev/null
-          echo "== apt-get update on ftp.altlinux.org =="
-          timeout 200 docker run --rm docker.io/library/alt:p11 bash -c '
-            time timeout 180 apt-get update 2>&1 | tail -4
-          ' || echo "BASELINE-TIMEOUT rc=$?"
-
-      - name: Package list throughput per mirror
-        run: |
-          for base in \
-            http://ftp.altlinux.org/pub/distributions/ALTLinux \
-            http://ftp.heanet.ie/mirrors/ftp.altlinux.org \
-            https://mirror.yandex.ru/altlinux ; do
-            for file in pkglist pkglist.xz; do
-              url="$base/p11/branch/x86_64/classic/$file"
-              code=$(curl -sS -o /dev/null -I -w '%{http_code}' --max-time 20 "$url" 2>/dev/null || echo err)
-              echo "HEAD $code $url"
-              if test "$code" = 200; then
-                curl -sS -o /dev/null -r 0-5000000 \
-                  -w "  range bytes=%{size_download} speed=%{speed_download}B/s time=%{time_total}s\n" \
-                  --max-time 60 "$url" 2>&1 || echo "  failed rc=$?"
-              fi
-            done
+          for architecture in x86_64 noarch; do
+            curl -fsSL --max-time 30 -r 0-1048575 -o /dev/null \
+              -w '%{url_effective} %{http_code} %{size_download} bytes in %{time_total}s\n' \
+              "$MIRROR/p11/branch/$architecture/base/pkglist.classic.xz"
           done
 
-      - name: apt-get update through the Irish mirror
+      - name: Install RPM build tools
+        env:
+          MIRROR: ${{ matrix.mirror.url }}
         run: |
-          timeout 400 docker run --rm docker.io/library/alt:p11 bash -c '
-            sed -i "s|http://ftp.altlinux.org/pub/distributions/ALTLinux|http://ftp.heanet.ie/mirrors/ftp.altlinux.org|g" /etc/apt/sources.list
-            grep -E "^rpm" /etc/apt/sources.list
-            time timeout 380 apt-get update 2>&1 | tail -6
-            time timeout 380 apt-get install -y --no-install-recommends rpm-build 2>&1 | tail -4
+          docker run --rm --env MIRROR docker.io/library/alt:p11 bash -euc '
+            printf "rpm [p11] %s p11/branch/%s classic\n" \
+              "$MIRROR" x86_64 "$MIRROR" noarch > /etc/apt/sources.list
+            apt_flags=(-o Dir::Etc::SourceParts=- -o Acquire::Retries=1)
+            timeout 220 apt-get "${apt_flags[@]}" update
+            printf "Updated package lists in %ss\n" "$SECONDS"
+            timeout 140 apt-get "${apt_flags[@]}" install -y rpm-build
             rpmbuild --version
-          ' || echo "HEANET-FAILED rc=$?"
+          '
 
-      - name: apt-get update through the Yandex mirror
+  redos:
+    name: RED OS 8 registry TLS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch vendor CA chain and pull RED OS
         run: |
-          timeout 400 docker run --rm docker.io/library/alt:p11 bash -c '
-            sed -i "s|http://ftp.altlinux.org/pub/distributions/ALTLinux|https://mirror.yandex.ru/altlinux|g" /etc/apt/sources.list
-            grep -E "^rpm" /etc/apt/sources.list
-            time timeout 380 apt-get update 2>&1 | tail -6
-          ' || echo "YANDEX-FAILED rc=$?"
+          for ca in root sub; do
+            curl --proto '=https' -fsSL --max-time 30 \
+              "https://gu-st.ru/content/lending/russian_trusted_${ca}_ca_pem.crt" \
+              -o "$RUNNER_TEMP/ru-$ca.crt"
+            openssl x509 -in "$RUNNER_TEMP/ru-$ca.crt" -noout -subject -fingerprint -sha256
+          done
+          sudo install -d /etc/docker/certs.d/registry.red-soft.ru
+          cat "$RUNNER_TEMP/ru-root.crt" "$RUNNER_TEMP/ru-sub.crt" |
+            sudo tee /etc/docker/certs.d/registry.red-soft.ru/ca.crt >/dev/null
+          sudo systemctl restart docker
+          docker pull registry.red-soft.ru/ubi8/ubi:latest
+          docker run --rm registry.red-soft.ru/ubi8/ubi:latest rpm -q glibc rpm
