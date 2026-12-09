@@ -25,7 +25,6 @@ pub struct Measurement {
 pub struct MeasureOverlay {
     pub left_time: DateTime<Local>,
     pub right_time: DateTime<Local>,
-    samples: Vec<BatterySample>,
 }
 
 impl Default for MeasureOverlay {
@@ -34,14 +33,12 @@ impl Default for MeasureOverlay {
         Self {
             left_time: now,
             right_time: now,
-            samples: Vec::new(),
         }
     }
 }
 
 impl MeasureOverlay {
     pub fn set_samples(&mut self, samples: &[BatterySample]) {
-        self.samples = samples.to_vec();
         if samples.is_empty() {
             return;
         }
@@ -89,13 +86,13 @@ impl MeasureOverlay {
         DragTarget::None
     }
 
-    pub fn compute(&self) -> Option<Measurement> {
-        if self.samples.len() < 2 {
+    pub fn compute(&self, samples: &[BatterySample]) -> Option<Measurement> {
+        if samples.len() < 2 {
             return None;
         }
 
-        let start = nearest(&self.samples, self.left_time)?;
-        let end = nearest(&self.samples, self.right_time)?;
+        let start = nearest(samples, self.left_time)?;
+        let end = nearest(samples, self.right_time)?;
 
         let hours =
             (end.timestamp - start.timestamp).num_nanoseconds()? as f64 / 3_600_000_000_000.0;
@@ -134,7 +131,7 @@ fn hours_to_delta(hours: f64) -> Option<TimeDelta> {
     Some(TimeDelta::nanoseconds(nanos as i64))
 }
 
-fn nearest(samples: &[BatterySample], target: DateTime<Local>) -> Option<&BatterySample> {
+pub fn nearest(samples: &[BatterySample], target: DateTime<Local>) -> Option<&BatterySample> {
     let index = samples.partition_point(|sample| sample.timestamp < target);
     let before = index.checked_sub(1).and_then(|index| samples.get(index));
     let after = samples.get(index);
@@ -164,10 +161,9 @@ mod tests {
     #[test]
     fn computes_discharge_rate_and_eta() {
         let mut overlay = MeasureOverlay::default();
-        overlay.set_samples(&[sample(0, 100), sample(30, 80)]);
-        overlay.left_time = overlay.samples[0].timestamp;
-        overlay.right_time = overlay.samples[1].timestamp;
-        let measurement = overlay.compute().unwrap();
+        let samples = [sample(0, 100), sample(30, 80)];
+        overlay.set_samples(&samples);
+        let measurement = overlay.compute(&samples).unwrap();
         assert_eq!(measurement.rate_percent_per_hour, -40.0);
         let eta = measurement.time_to_target.unwrap();
         assert_eq!(eta.num_minutes(), 120);
@@ -176,10 +172,9 @@ mod tests {
     #[test]
     fn computes_charge_rate_and_eta() {
         let mut overlay = MeasureOverlay::default();
-        overlay.set_samples(&[sample(0, 20), sample(30, 50)]);
-        overlay.left_time = overlay.samples[0].timestamp;
-        overlay.right_time = overlay.samples[1].timestamp;
-        let measurement = overlay.compute().unwrap();
+        let samples = [sample(0, 20), sample(30, 50)];
+        overlay.set_samples(&samples);
+        let measurement = overlay.compute(&samples).unwrap();
         assert_eq!(measurement.rate_percent_per_hour, 60.0);
         assert_eq!(measurement.time_to_target.unwrap().num_minutes(), 50);
     }
@@ -221,8 +216,8 @@ mod tests {
 
     #[test]
     fn needs_two_samples() {
-        let mut overlay = MeasureOverlay::default();
-        overlay.set_samples(&[sample(0, 100)]);
-        assert!(overlay.compute().is_none());
+        assert!(MeasureOverlay::default()
+            .compute(&[sample(0, 100)])
+            .is_none());
     }
 }

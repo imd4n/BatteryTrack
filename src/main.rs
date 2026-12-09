@@ -8,6 +8,7 @@ mod model;
 mod sampler;
 mod startup;
 mod store;
+mod theme;
 mod tray;
 
 use std::{
@@ -18,13 +19,17 @@ use std::{
     sync::{mpsc, Arc},
 };
 
-use eframe::egui::{self, Color32, Context, Frame, RichText, ViewportBuilder, ViewportCommand};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, Context, FontId, Rect, Sense, ViewportBuilder,
+    ViewportCommand,
+};
 
-use graph::{Graph, AC_POWER, BATTERY, TEMPERATURE};
+use graph::Graph;
 use model::BatterySample;
 use sampler::Sampler;
 use startup::Startup;
 use store::SampleStore;
+use theme::{AC_POWER, BATTERY, PANEL, SUBTLE};
 use tray::{Action, Events, Tray};
 
 const NAME: &str = "BatteryTrack";
@@ -86,6 +91,7 @@ struct App {
     tray_initialized: bool,
     can_hide_window: bool,
     start_in_tray: bool,
+    battery_polled: bool,
     startup: Option<Startup>,
     autostart_enabled: Option<bool>,
     storage_error: Option<String>,
@@ -101,6 +107,7 @@ impl App {
         start_in_tray: bool,
     ) -> io::Result<Self> {
         creation.egui_ctx.set_visuals(egui::Visuals::dark());
+        theme::install_fonts(&creation.egui_ctx);
         #[cfg(windows)]
         dark_title_bar(creation);
         let graph = Graph::new(store.samples().to_vec());
@@ -125,6 +132,7 @@ impl App {
             tray_initialized: false,
             can_hide_window: can_hide_window(creation),
             start_in_tray,
+            battery_polled: false,
             startup,
             autostart_enabled,
             storage_error: None,
@@ -160,6 +168,25 @@ impl App {
         self.update_tray();
     }
 
+    fn window_menu(&self, ui: &mut egui::Ui) {
+        let mut enabled = self.autostart_enabled.unwrap_or(false);
+        if ui
+            .add_enabled(
+                self.autostart_enabled.is_some(),
+                egui::Checkbox::new(&mut enabled, tray::STARTUP_LABEL),
+            )
+            .changed()
+        {
+            self.events.send(Action::ToggleStartup);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Exit").clicked() {
+            self.events.send(Action::Exit);
+            ui.close();
+        }
+    }
+
     fn update_tray(&self) {
         if let Some(tray) = &self.tray {
             tray.update(self.latest.as_ref(), self.autostart_enabled);
@@ -189,6 +216,7 @@ impl eframe::App for App {
             if let Some(history) = update.history {
                 self.graph.set_samples(history);
             }
+            self.battery_polled = true;
             self.latest = update.reading;
             self.storage_error = update.storage_error;
             self.update_tray();
@@ -222,58 +250,85 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        Frame::new()
-            .fill(Color32::from_rgb(28, 31, 37))
-            .inner_margin(16)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let power = self.latest.as_ref().map(|sample| {
-                        (
-                            format!("{}%", sample.percent),
-                            if sample.ac_online { AC_POWER } else { BATTERY },
-                        )
-                    });
-                    if let Some((percent, color)) = power {
-                        ui.label(RichText::new(percent).size(27.0).strong().color(color));
-                    } else {
-                        ui.label(RichText::new("—").size(27.0).strong());
-                    }
-                    if let Some(sample) = &self.latest {
-                        ui.label(tray::power_label(sample));
-                        if let Some(temperature) = sample.temperature_c {
-                            ui.label(
-                                RichText::new(format!("{temperature:.1}°C")).color(TEMPERATURE),
-                            );
-                        }
-                    } else {
-                        ui.label("Battery data unavailable");
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("Settings", |ui| {
-                            if let Some(mut startup) = self.autostart_enabled {
-                                if ui.checkbox(&mut startup, tray::STARTUP_LABEL).changed() {
-                                    self.events.send(Action::ToggleStartup);
-                                }
-                            }
-                            if ui.button("Exit").clicked() {
-                                self.events.send(Action::Exit);
-                            }
-                        });
-                    });
-                });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| self.graph.controls(ui));
-                if let Some(error) = &self.storage_error {
-                    ui.colored_label(
-                        Color32::LIGHT_RED,
-                        format!("Could not save battery history: {error}"),
-                    );
-                } else if let Some(notice) = &self.desktop_notice {
-                    ui.label(RichText::new(notice).weak());
+        let window = ui.max_rect();
+        let header = Rect::from_min_size(window.min, vec2(window.width(), 72.0));
+        let toolbar = Rect::from_min_size(header.left_bottom(), vec2(window.width(), 36.0));
+        let chart = Rect::from_min_max(toolbar.left_bottom(), window.max);
+        ui.painter().rect_filled(header.union(toolbar), 0, PANEL);
+
+        let header_response = ui.interact(header, ui.id().with("header"), Sense::click());
+        header_response.context_menu(|ui| self.window_menu(ui));
+
+        self.graph.controls(ui, toolbar);
+        let measurement = self.graph.show(ui, chart);
+        let (status, color) = match &self.latest {
+            Some(sample) => {
+                let mut status = format!(
+                    "Current: {}%  ({})",
+                    sample.percent,
+                    tray::power_label(sample)
+                );
+                if let Some(temperature) = sample.temperature_c {
+                    status.push_str(&format!("  ·  {temperature:.1}°C"));
                 }
-                ui.add_space(8.0);
-                self.graph.show(ui);
+                (status, if sample.ac_online { AC_POWER } else { BATTERY })
+            }
+            None if self.battery_polled => ("Battery data unavailable".into(), BATTERY),
+            None => ("Collecting battery data…".into(), BATTERY),
+        };
+        let painter = ui.painter().with_clip_rect(header);
+        painter.text(
+            header.min + vec2(16.0, 9.0),
+            Align2::LEFT_TOP,
+            status,
+            theme::header_font(),
+            color,
+        );
+        painter.text(
+            header.min + vec2(15.0, 46.0),
+            Align2::LEFT_TOP,
+            graph::readout(measurement.as_ref()),
+            FontId::proportional(14.5),
+            SUBTLE,
+        );
+        let notice = self
+            .storage_error
+            .as_ref()
+            .map(|error| {
+                (
+                    format!("Could not save battery history: {error}"),
+                    Color32::LIGHT_RED,
+                )
+            })
+            .or_else(|| {
+                self.desktop_notice
+                    .as_ref()
+                    .map(|notice| (notice.clone(), SUBTLE))
             });
+        if let Some((notice, color)) = notice {
+            let notice_area =
+                Rect::from_min_max(header.min, pos2(header.right() - 96.0, header.bottom()));
+            painter.with_clip_rect(notice_area).text(
+                header.min + vec2(15.0, 32.0),
+                Align2::LEFT_TOP,
+                notice,
+                FontId::proportional(11.0),
+                color,
+            );
+        }
+        if self.tray.is_none() {
+            let settings = Rect::from_min_size(
+                pos2(header.right() - 88.0, header.top() + 10.0),
+                vec2(76.0, 24.0),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(settings), |ui| {
+                ui.menu_button("Settings", |ui| self.window_menu(ui));
+            });
+        }
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::BACKGROUND.to_normalized_gamma_f32()
     }
 }
 
