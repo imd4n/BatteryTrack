@@ -1,0 +1,51 @@
+pkgname=batterytrack
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Record battery level, power state and temperature and view their history'
+arch=('x86_64')
+url='https://github.com/imd4n/BatteryTrack'
+license=('LicenseRef-Unknown')
+depends=(
+  'glibc' 'gcc-libs' 'hicolor-icon-theme' 'libglvnd' 'libx11' 'libxcb'
+  'libxcursor' 'libxi' 'libxkbcommon' 'libxkbcommon-x11' 'libxrandr' 'wayland'
+)
+optdepends=(
+  'dbus: system tray integration'
+  'ttf-liberation: Arial-compatible chart font'
+)
+makedepends=('rust>=1.92' 'pkgconf')
+options=('!debug' '!lto' '!strip')
+# CI generates this archive from its checked-out commit.
+source=('batterytrack-source.tar.gz')
+sha256sums=('SKIP')
+
+pkgver() {
+  local version
+  version=$(sed -n '/^\[package\]$/,/^\[/s/^version = "\([^"]*\)"$/\1/p' \
+    "$srcdir/batterytrack/Cargo.toml")
+  test -n "$version" || return 1
+  printf '%s\n' "${version//-/.}"
+}
+
+prepare() {
+  cd "$srcdir/batterytrack"
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$srcdir/batterytrack"
+  cargo build --release --frozen
+}
+
+check() {
+  cd "$srcdir/batterytrack"
+  cargo test --release --frozen
+}
+
+package() {
+  cd "$srcdir/batterytrack"
+  local app_id=io.github.imd4n.BatteryTrack
+  install -Dm755 "${CARGO_TARGET_DIR:-target}/release/batterytrack" "$pkgdir/usr/bin/batterytrack"
+  install -Dm644 "packaging/$app_id.desktop" "$pkgdir/usr/share/applications/$app_id.desktop"
+  install -Dm644 "packaging/$app_id.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/$app_id.png"
+}
