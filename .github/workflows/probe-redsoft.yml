@@ -5,7 +5,6 @@ on:
     branches: [ci/probe-redsoft]
     paths:
       - .github/workflows/probe-redsoft.yml
-      - packaging/russian/trust-redos-registry.sh
   workflow_dispatch:
 
 permissions:
@@ -44,7 +43,8 @@ jobs:
             docker.io/library/alt:p11 bash -euc '
             printf "rpm [p11] %s p11/branch/%s classic\n" \
               "$MIRROR" x86_64 "$MIRROR" noarch > /etc/apt/sources.list
-            apt_flags=(-o Dir::Etc::SourceParts=- -o Acquire::Retries=1)
+            apt_flags=(-o Dir::Etc::SourceParts=- -o Acquire::Retries=1
+              -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt)
             timeout 220 apt-get "${apt_flags[@]}" update
             printf "Updated package lists in %ss\n" "$SECONDS"
             timeout 140 apt-get "${apt_flags[@]}" install -y rpm-build
