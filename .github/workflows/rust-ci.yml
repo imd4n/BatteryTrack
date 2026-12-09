@@ -2,10 +2,10 @@ name: Build and package BatteryTrack
 
 on:
   push:
-    branches: [rust-port]
+    branches: [main]
     tags: ['v*']
   pull_request:
-    branches: [rust-port]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
