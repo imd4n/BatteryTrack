@@ -77,6 +77,10 @@ jobs:
           name: batterytrack-russian-binary
           path: ${{ runner.temp }}/batterytrack-russian-build
 
+      - name: Trust the RED OS registry on this runner
+        if: matrix.package == 'redos8'
+        run: bash packaging/russian/trust-redos-registry.sh
+
       - name: Assemble and install package in the distribution's container
         env:
           DISTRIBUTION: ${{ matrix.package }}
