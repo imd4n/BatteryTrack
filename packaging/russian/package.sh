@@ -46,6 +46,7 @@ CONTROL
 build_rpm() {
     local work=$1 version=$2 release=$3
     local package="batterytrack-$version-$release.x86_64.rpm"
+    install -d "$work/RPMS"
     install -Dm755 /input/batterytrack "$work/SOURCES/batterytrack"
     install -Dm644 "/source/packaging/$app_id.desktop" "$work/SOURCES/$app_id.desktop"
     install -Dm644 "/source/packaging/$app_id.png" "$work/SOURCES/$app_id.png"
