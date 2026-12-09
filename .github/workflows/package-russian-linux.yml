@@ -62,6 +62,10 @@ jobs:
             package: alt-p11
             image: docker.io/library/alt:p11
             extension: rpm
+          - distribution: RED OS 8
+            package: redos8
+            image: registry.red-soft.ru/ubi8/ubi:latest
+            extension: rpm
 
     steps:
       - uses: actions/checkout@v7.0.1

@@ -82,6 +82,10 @@ case "$mode" in
                 apt-get install -y rpm-build
                 build_rpm "$work" "$version" 1.altp11
                 ;;
+            redos8)
+                dnf install -y rpm-build
+                build_rpm "$work" "$version" 1.redos8
+                ;;
             *)
                 printf 'Unknown distribution: %s\n' "$distribution" >&2
                 exit 1
@@ -97,6 +101,9 @@ case "$mode" in
             alt-p11)
                 apt-get update
                 apt-get install -y /packages/batterytrack-*.altp11.x86_64.rpm
+                ;;
+            redos8)
+                dnf install -y /packages/batterytrack-*.redos8.x86_64.rpm
                 ;;
             *)
                 printf 'Unknown distribution: %s\n' "$distribution" >&2
