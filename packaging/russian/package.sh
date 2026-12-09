@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+export DEBIAN_FRONTEND=noninteractive
+
+mode=$1
+distribution=$2
+app_id=io.github.imd4n.BatteryTrack
+
+build_deb() {
+    local work=$1 version=$2
+    local root="$work/deb"
+    install -Dm755 /input/batterytrack "$root/usr/bin/batterytrack"
+    install -Dm644 "/source/packaging/$app_id.desktop" "$root/usr/share/applications/$app_id.desktop"
+    install -Dm644 "/source/packaging/$app_id.png" "$root/usr/share/icons/hicolor/256x256/apps/$app_id.png"
+    install -d "$root/DEBIAN"
+    cat > "$root/DEBIAN/control" <<CONTROL
+Package: batterytrack
+Version: $version-1+astra18
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: BatteryTrack contributors <noreply@github.com>
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: libc6 (>= 2.36), libgcc-s1, libegl1, libgl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libxkbcommon-x11-0
+Homepage: https://github.com/imd4n/BatteryTrack
+Description: desktop tray app for battery history
+ BatteryTrack records battery charge, power state and temperature.
+ It displays this history in an interactive desktop graph.
+CONTROL
+    dpkg-deb --root-owner-group --build "$root" "/packages/batterytrack_${version}-1+astra18_amd64.deb"
+}
+
+verify_installed() {
+    test -x /usr/bin/batterytrack
+    test -s "/usr/share/applications/$app_id.desktop"
+    test -s "/usr/share/icons/hicolor/256x256/apps/$app_id.png"
+
+    # The package manager verifies declared dependencies. Check linked symbols
+    # as well so an incompatible glibc version fails before upload.
+    local dependencies
+    dependencies=$(ldd -r /usr/bin/batterytrack 2>&1)
+    printf '%s\n' "$dependencies"
+    if [[ $dependencies == *'not found'* || $dependencies == *'undefined symbol'* ]]; then
+        return 1
+    fi
+}
+
+case "$mode" in
+    build)
+        version=$(sed -n '/^\[package\]$/,/^\[/s/^version = "\([^"]*\)"$/\1/p' /source/Cargo.toml)
+        if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?$ ]]; then
+            printf 'Invalid BatteryTrack version: %s\n' "$version" >&2
+            exit 1
+        fi
+        # Use the package managers' pre-release ordering for Cargo prereleases.
+        version=${version/-/\~}
+        version=${version//-/.}
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        case "$distribution" in
+            astra18)
+                build_deb "$work" "$version"
+                ;;
+            *)
+                printf 'Unknown distribution: %s\n' "$distribution" >&2
+                exit 1
+                ;;
+        esac
+        ;;
+    verify)
+        case "$distribution" in
+            astra18)
+                apt-get update
+                apt-get install -y --no-install-recommends /packages/batterytrack_*_amd64.deb
+                ;;
+            *)
+                printf 'Unknown distribution: %s\n' "$distribution" >&2
+                exit 1
+                ;;
+        esac
+        verify_installed
+        ;;
+    *)
+        printf 'Unknown packaging mode: %s\n' "$mode" >&2
+        exit 1
+        ;;
+esac
