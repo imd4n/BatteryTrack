@@ -68,8 +68,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         centered: true,
         viewport: ViewportBuilder::default()
             .with_app_id("io.github.imd4n.BatteryTrack")
-            .with_inner_size([904.0, 580.0])
-            .with_min_inner_size([624.0, 380.0])
+            // Match the WinForms client area inside its 920 × 620 frame.
+            .with_inner_size([902.0, 573.0])
+            .with_min_inner_size([622.0, 373.0])
             .with_icon(Arc::new(icons::window_icon())),
         ..Default::default()
     };

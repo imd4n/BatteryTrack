@@ -57,6 +57,11 @@ fn system_fonts() -> Option<(Vec<u8>, Vec<u8>)> {
     #[cfg(target_os = "linux")]
     let candidates = [
         (
+            PathBuf::from("/usr/share/fonts/TTF"),
+            "Arial.TTF",
+            "Arialbd.TTF",
+        ),
+        (
             PathBuf::from("/usr/share/fonts/liberation"),
             "LiberationSans-Regular.ttf",
             "LiberationSans-Bold.ttf",

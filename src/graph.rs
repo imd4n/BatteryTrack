@@ -14,7 +14,7 @@ use crate::{
 };
 
 const PRESETS: [(&str, i64, f32); 4] = [
-    ("4 hours", 4, 82.0),
+    ("4 hours", 4, 83.0),
     ("12 hours", 12, 91.0),
     ("24 hours", 24, 91.0),
     ("7 days", 168, 77.0),
@@ -71,7 +71,8 @@ struct Plot {
 
 impl Plot {
     fn x(self, time: DateTime<Local>) -> f32 {
-        self.rect.left() + (self.time.fraction(time) * f64::from(self.rect.width())).round() as f32
+        self.rect.left()
+            + (self.time.fraction(time) * f64::from(self.rect.width())).round_ties_even() as f32
     }
 
     fn time_at(self, x: f32) -> DateTime<Local> {
@@ -81,7 +82,7 @@ impl Plot {
 
     fn y(self, fraction: f64) -> f32 {
         self.rect.bottom()
-            - (fraction.clamp(0.0, 1.0) * f64::from(self.rect.height())).round() as f32
+            - (fraction.clamp(0.0, 1.0) * f64::from(self.rect.height())).round_ties_even() as f32
     }
 
     fn percent_y(self, percent: i32) -> f32 {
@@ -167,7 +168,7 @@ impl Graph {
                 || (self.view.span() - span).abs() <= TimeDelta::seconds(1),
                 |selected| selected == span,
             );
-            let rect = Rect::from_min_size(pos2(x, toolbar.top() + 7.0), vec2(width, 30.0));
+            let rect = Rect::from_min_size(pos2(x, toolbar.top() + 7.0), vec2(width, 36.0));
             let response =
                 ui.interact(rect.intersect(toolbar), ui.id().with(hours), Sense::click());
             response.widget_info(|| {
@@ -198,7 +199,7 @@ impl Graph {
             let painter = ui.painter().with_clip_rect(toolbar);
             painter.rect(rect, 6, fill, Stroke::new(1.0, border), StrokeKind::Inside);
             painter.text(
-                rect.center() + vec2(0.0, 3.0),
+                rect.center() + vec2(0.0, 1.0),
                 Align2::CENTER_CENTER,
                 label,
                 FontId::proportional(LABEL_FONT_SIZE),
@@ -428,7 +429,7 @@ fn draw_axes(painter: &Painter, plot: Plot, temperature: Option<(f64, f64)>) {
         let y = plot.percent_y(percent);
         painter.hline(rect.x_range(), y, Stroke::new(1.0, GRID));
         painter.text(
-            pos2(rect.left() - LEFT_MARGIN + 8.0, y + 1.0),
+            pos2(rect.left() - LEFT_MARGIN + 8.0, y + 2.0),
             Align2::LEFT_CENTER,
             format!("{percent}%"),
             font.clone(),
@@ -442,7 +443,7 @@ fn draw_axes(painter: &Painter, plot: Plot, temperature: Option<(f64, f64)>) {
     painter.hline(rect.x_range(), rect.bottom(), axis);
     for tick in 0..=6 {
         let time = plot.time.time(f64::from(tick) / 6.0).with_timezone(&Local);
-        let x = rect.left() + (rect.width() * tick as f32 / 6.0).round();
+        let x = rect.left() + (rect.width() * tick as f32 / 6.0).round_ties_even();
         painter.vline(x, rect.y_range(), Stroke::new(1.0, GRID));
         painter.text(
             pos2(x, rect.bottom() + 5.0),
@@ -468,7 +469,7 @@ fn draw_axes(painter: &Painter, plot: Plot, temperature: Option<(f64, f64)>) {
             let fraction = f64::from(tick) / 5.0;
             let y = plot.y(fraction);
             painter.text(
-                pos2(x, y + 1.0),
+                pos2(x, y + 2.0),
                 Align2::LEFT_CENTER,
                 format!("{:.0}°C", low + (high - low) * fraction),
                 font.clone(),
