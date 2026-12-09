@@ -7,6 +7,18 @@ mode=$1
 distribution=$2
 app_id=io.github.imd4n.BatteryTrack
 
+alt_apt() {
+    apt-get -o Dir::Etc::SourceParts=- -o Acquire::Retries=2 \
+        -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt "$@"
+}
+
+update_alt_repositories() {
+    # The x86_64 build has no dependencies on the multilib repository.
+    printf 'rpm [p11] https://mirror.yandex.ru/altlinux p11/branch/%s classic\n' \
+        x86_64 noarch > /etc/apt/sources.list
+    alt_apt update
+}
+
 build_deb() {
     local work=$1 version=$2
     local root="$work/deb"
@@ -33,17 +45,24 @@ CONTROL
 
 build_rpm() {
     local work=$1 version=$2 release=$3
+    local package="batterytrack-$version-$release.x86_64.rpm"
     install -Dm755 /input/batterytrack "$work/SOURCES/batterytrack"
     install -Dm644 "/source/packaging/$app_id.desktop" "$work/SOURCES/$app_id.desktop"
     install -Dm644 "/source/packaging/$app_id.png" "$work/SOURCES/$app_id.png"
-    rpmbuild -bb --target x86_64 \
+    local command=(rpmbuild -bb --target x86_64 \
         --define "_topdir $work" \
-        --define "_rpmdir /packages" \
+        --define "_rpmdir $work/RPMS" \
         --define "_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm" \
         --define "batterytrack_version $version" \
         --define "batterytrack_release $release" \
-        /source/packaging/russian/batterytrack.spec
-    test -s "/packages/batterytrack-$version-$release.x86_64.rpm"
+        /source/packaging/russian/batterytrack.spec)
+    if [[ $distribution == alt-p11 ]]; then
+        chown -R nobody "$work"
+        runuser -u nobody -- "${command[@]}"
+    else
+        "${command[@]}"
+    fi
+    install -m 644 "$work/RPMS/$package" "/packages/$package"
 }
 
 verify_installed() {
@@ -78,8 +97,8 @@ case "$mode" in
                 build_deb "$work" "$version"
                 ;;
             alt-p11)
-                apt-get update
-                apt-get install -y rpm-build
+                update_alt_repositories
+                alt_apt install -y rpm-build util-linux
                 build_rpm "$work" "$version" 1.altp11
                 ;;
             redos8)
@@ -99,8 +118,8 @@ case "$mode" in
                 apt-get install -y --no-install-recommends /packages/batterytrack_*_amd64.deb
                 ;;
             alt-p11)
-                apt-get update
-                apt-get install -y /packages/batterytrack-*.altp11.x86_64.rpm
+                update_alt_repositories
+                alt_apt install -y /packages/batterytrack-*.altp11.x86_64.rpm
                 ;;
             redos8)
                 dnf install -y /packages/batterytrack-*.redos8.x86_64.rpm

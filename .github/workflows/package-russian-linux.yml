@@ -77,19 +77,27 @@ jobs:
           name: batterytrack-russian-binary
           path: ${{ runner.temp }}/batterytrack-russian-build
 
+      - name: Trust the RED OS registry on this runner
+        if: matrix.package == 'redos8'
+        run: bash packaging/russian/trust-redos-registry.sh
+
       - name: Assemble and install package in the distribution's container
         env:
           DISTRIBUTION: ${{ matrix.package }}
           PACKAGE_IMAGE: ${{ matrix.image }}
         run: |
           mkdir -p "$RUNNER_TEMP/batterytrack-russian-packages"
-          docker run --rm --platform linux/amd64 --user 0:0 \
+          container_options=(--rm --platform linux/amd64 --user 0:0)
+          if [[ "$DISTRIBUTION" == alt-p11 ]]; then
+            container_options+=(--volume /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro)
+          fi
+          docker run "${container_options[@]}" \
             --volume "$GITHUB_WORKSPACE:/source:ro" \
             --volume "$RUNNER_TEMP/batterytrack-russian-build:/input:ro" \
             --volume "$RUNNER_TEMP/batterytrack-russian-packages:/packages" \
             --entrypoint /bin/bash "$PACKAGE_IMAGE" \
             /source/packaging/russian/package.sh build "$DISTRIBUTION"
-          docker run --rm --platform linux/amd64 --user 0:0 \
+          docker run "${container_options[@]}" \
             --volume "$GITHUB_WORKSPACE/packaging/russian:/scripts:ro" \
             --volume "$RUNNER_TEMP/batterytrack-russian-packages:/packages:ro" \
             --entrypoint /bin/bash "$PACKAGE_IMAGE" \

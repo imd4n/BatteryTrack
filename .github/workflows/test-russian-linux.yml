@@ -1,0 +1,17 @@
+name: Test Russian Linux packages
+
+on:
+  push:
+    branches: [ci/probe-redsoft]
+    paths:
+      - .github/workflows/package-russian-linux.yml
+      - .github/workflows/test-russian-linux.yml
+      - packaging/russian/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    uses: ./.github/workflows/package-russian-linux.yml

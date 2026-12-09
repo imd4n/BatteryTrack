@@ -1,0 +1,68 @@
+name: Probe RU infrastructure
+
+on:
+  push:
+    branches: [ci/probe-redsoft]
+    paths:
+      - .github/workflows/probe-redsoft.yml
+      - packaging/russian/trust-redos-registry.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  alt:
+    name: ALT p11 / ${{ matrix.mirror.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        mirror:
+          - name: Yandex
+            url: https://mirror.yandex.ru/altlinux
+          - name: ALT
+            url: https://ftp.altlinux.org/pub/distributions/ALTLinux
+    steps:
+      - name: Check index downloads
+        env:
+          MIRROR: ${{ matrix.mirror.url }}
+        run: |
+          for architecture in x86_64 noarch; do
+            curl -fsSL --max-time 30 -r 0-1048575 -o /dev/null \
+              -w '%{url_effective} %{http_code} %{size_download} bytes in %{time_total}s\n' \
+              "$MIRROR/p11/branch/$architecture/base/pkglist.classic.xz"
+          done
+
+      - name: Install RPM build tools
+        env:
+          MIRROR: ${{ matrix.mirror.url }}
+        run: |
+          docker run --rm --env MIRROR \
+            --volume /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro \
+            docker.io/library/alt:p11 bash -euc '
+            printf "rpm [p11] %s p11/branch/%s classic\n" \
+              "$MIRROR" x86_64 "$MIRROR" noarch > /etc/apt/sources.list
+            apt_flags=(-o Dir::Etc::SourceParts=- -o Acquire::Retries=1
+              -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt)
+            timeout 220 apt-get "${apt_flags[@]}" update
+            printf "Updated package lists in %ss\n" "$SECONDS"
+            timeout 140 apt-get "${apt_flags[@]}" install -y rpm-build
+            rpmbuild --version
+          '
+
+  redos:
+    name: RED OS 8 registry TLS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch vendor CA chain and pull RED OS
+        run: |
+          bash packaging/russian/trust-redos-registry.sh
+          docker pull registry.red-soft.ru/ubi8/ubi:latest
+          docker run --rm registry.red-soft.ru/ubi8/ubi:latest rpm -q glibc rpm
