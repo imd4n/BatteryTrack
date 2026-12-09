@@ -31,6 +31,21 @@ CONTROL
     dpkg-deb --root-owner-group --build "$root" "/packages/batterytrack_${version}-1+astra18_amd64.deb"
 }
 
+build_rpm() {
+    local work=$1 version=$2 release=$3
+    install -Dm755 /input/batterytrack "$work/SOURCES/batterytrack"
+    install -Dm644 "/source/packaging/$app_id.desktop" "$work/SOURCES/$app_id.desktop"
+    install -Dm644 "/source/packaging/$app_id.png" "$work/SOURCES/$app_id.png"
+    rpmbuild -bb --target x86_64 \
+        --define "_topdir $work" \
+        --define "_rpmdir /packages" \
+        --define "_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm" \
+        --define "batterytrack_version $version" \
+        --define "batterytrack_release $release" \
+        /source/packaging/russian/batterytrack.spec
+    test -s "/packages/batterytrack-$version-$release.x86_64.rpm"
+}
+
 verify_installed() {
     test -x /usr/bin/batterytrack
     test -s "/usr/share/applications/$app_id.desktop"
@@ -62,6 +77,11 @@ case "$mode" in
             astra18)
                 build_deb "$work" "$version"
                 ;;
+            alt-p11)
+                apt-get update
+                apt-get install -y rpm-build
+                build_rpm "$work" "$version" 1.altp11
+                ;;
             *)
                 printf 'Unknown distribution: %s\n' "$distribution" >&2
                 exit 1
@@ -73,6 +93,10 @@ case "$mode" in
             astra18)
                 apt-get update
                 apt-get install -y --no-install-recommends /packages/batterytrack_*_amd64.deb
+                ;;
+            alt-p11)
+                apt-get update
+                apt-get install -y /packages/batterytrack-*.altp11.x86_64.rpm
                 ;;
             *)
                 printf 'Unknown distribution: %s\n' "$distribution" >&2

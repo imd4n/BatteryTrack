@@ -58,6 +58,10 @@ jobs:
             package: astra18
             image: registry.astralinux.ru/library/astra/ubi18:latest
             extension: deb
+          - distribution: ALT Linux p11
+            package: alt-p11
+            image: docker.io/library/alt:p11
+            extension: rpm
 
     steps:
       - uses: actions/checkout@v7.0.1
