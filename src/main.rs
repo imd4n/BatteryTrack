@@ -18,9 +18,7 @@ use std::{
 };
 
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
-use eframe::egui::{
-    self, Color32, Context, Frame, IconData, RichText, ViewportBuilder, ViewportCommand,
-};
+use eframe::egui::{self, Color32, Context, Frame, RichText, ViewportBuilder, ViewportCommand};
 
 use graph::{Graph, AC_POWER, BATTERY, TEMPERATURE};
 use model::BatterySample;
@@ -56,15 +54,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let store = SampleStore::open(data_dir.join("samples.csv"))?;
     let options = eframe::NativeOptions {
         event_loop_builder: platform_event_loop(),
+        centered: true,
         viewport: ViewportBuilder::default()
             .with_app_id("io.github.imd4n.BatteryTrack")
-            .with_inner_size([850.0, 490.0])
-            .with_min_inner_size([560.0, 350.0])
-            .with_icon(Arc::new(IconData {
-                rgba: icons::battery_rgba(Some(78)),
-                width: icons::SIZE,
-                height: icons::SIZE,
-            })),
+            .with_inner_size([904.0, 580.0])
+            .with_min_inner_size([624.0, 380.0])
+            .with_icon(Arc::new(icons::window_icon())),
         ..Default::default()
     };
     eframe::run_native(
@@ -100,6 +95,8 @@ impl App {
         start_in_tray: bool,
     ) -> io::Result<Self> {
         creation.egui_ctx.set_visuals(egui::Visuals::dark());
+        #[cfg(windows)]
+        dark_title_bar(creation);
         let graph = Graph::new(store.samples().to_vec());
         let (sender, actions) = mpsc::channel();
         let events = Events {
@@ -271,6 +268,26 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 self.graph.show(ui);
             });
+    }
+}
+
+#[cfg(windows)]
+fn dark_title_bar(creation: &eframe::CreationContext<'_>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+
+    if let Ok(handle) = creation.window_handle() {
+        if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+            let hwnd = handle.hwnd.get() as _;
+            let enabled = 1i32;
+            // DWM reads a BOOL from this pointer during each call.
+            unsafe {
+                let value = (&enabled as *const i32).cast();
+                if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, value, 4) < 0 {
+                    DwmSetWindowAttribute(hwnd, 19, value, 4);
+                }
+            }
+        }
     }
 }
 

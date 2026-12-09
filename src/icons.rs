@@ -1,3 +1,20 @@
+use eframe::egui::IconData;
+
+pub fn window_icon() -> IconData {
+    let image = image::load_from_memory_with_format(
+        include_bytes!("../Assets/app.ico"),
+        image::ImageFormat::Ico,
+    )
+    .expect("embedded BatteryTrack icon is valid")
+    .into_rgba8();
+    let (width, height) = image.dimensions();
+    IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }
+}
+
 pub const SIZE: u32 = 32;
 
 pub fn battery_rgba(percent: Option<i32>) -> Vec<u8> {
