@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=BatteryTrack
+Comment=Track battery charge and power history
+Comment[ru]=История заряда аккумулятора и электропитания
+Exec=batterytrack --open
+Icon=io.github.imd4n.BatteryTrack
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=io.github.imd4n.BatteryTrack
