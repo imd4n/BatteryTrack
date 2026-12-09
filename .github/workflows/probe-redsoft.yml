@@ -11,62 +11,64 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Certificate chain of the RED SOFT registry
+      - name: Fetch the Russian trusted CAs and check them against the registry leaf
         run: |
-          echo "== presented chain =="
-          timeout 40 openssl s_client -connect registry.red-soft.ru:443 \
-            -servername registry.red-soft.ru -showcerts </dev/null 2>/dev/null \
-            | sed -n 's/^ *\([0-9]*\) s:\(.*\)/CERT \1 SUBJECT \2/p; s/^ *i:\(.*\)/ISSUER \1/p'
-          echo "== leaf =="
-          timeout 40 openssl s_client -connect registry.red-soft.ru:443 \
-            -servername registry.red-soft.ru -showcerts </dev/null 2>/dev/null \
-            | openssl x509 -noout -subject -issuer -dates 2>&1 || true
+          curl -fsSLk --max-time 30 https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o /tmp/ru-root.crt
+          curl -fsSLk --max-time 30 https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt -o /tmp/ru-sub.crt
+          timeout 40 openssl s_client -connect registry.red-soft.ru:443 -servername registry.red-soft.ru \
+            -showcerts </dev/null 2>/dev/null | awk '/BEGIN CERT/,/END CERT/' > /tmp/leaf.pem
+          echo "== verify leaf against the Russian CAs =="
+          openssl verify -CAfile /tmp/ru-root.crt -untrusted /tmp/ru-sub.crt /tmp/leaf.pem 2>&1 || true
+          echo "== docker daemon =="
+          docker version --format 'client={{.Client.Version}} server={{.Server.Version}}' 2>&1 || true
+          sudo systemctl show docker -p ExecStart --value 2>&1 || true
 
-      - name: Fetch the Russian trusted CAs
+      - name: Pull with skopeo, which can skip verification of the registry certificate
         run: |
-          set -x
-          curl -fsSLk --max-time 30 https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o /tmp/ru-root.crt \
-            && openssl x509 -in /tmp/ru-root.crt -noout -subject -issuer
-          curl -fsSLk --max-time 30 https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt -o /tmp/ru-sub.crt \
-            && openssl x509 -in /tmp/ru-sub.crt -noout -subject -issuer
-          ls -l /tmp/ru-*.crt 2>&1 || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo >/dev/null
+          echo "== skopeo copy =="
+          time timeout 900 skopeo copy --src-tls-verify=false \
+            docker://registry.red-soft.ru/ubi8/ubi:latest docker-archive:/tmp/redos8.tar 2>&1 | tail -20 || echo "SKOPEO-FAILED rc=$?"
+          ls -lh /tmp/redos8.tar 2>&1 || true
 
-      - name: Pull the RED OS image with the Russian CAs trusted
+      - name: Pull with the CAs in the system store
         run: |
-          if test -s /tmp/ru-root.crt; then
-            sudo mkdir -p /etc/docker/certs.d/registry.red-soft.ru
-            cat /tmp/ru-root.crt /tmp/ru-sub.crt | sudo tee /etc/docker/certs.d/registry.red-soft.ru/ca.crt >/dev/null
-            sudo systemctl restart docker
-          fi
-          echo "== pull =="
-          time timeout 600 docker pull -q registry.red-soft.ru/ubi8/ubi:latest || echo "PULL-FAILED rc=$?"
+          sudo cp /tmp/ru-root.crt /usr/local/share/ca-certificates/russian-trusted-root.crt
+          sudo cp /tmp/ru-sub.crt /usr/local/share/ca-certificates/russian-trusted-sub.crt
+          sudo update-ca-certificates >/dev/null 2>&1 || true
+          sudo mkdir -p /etc/docker/certs.d/registry.red-soft.ru
+          cat /tmp/ru-root.crt /tmp/ru-sub.crt | sudo tee /etc/docker/certs.d/registry.red-soft.ru/ca.crt >/dev/null
+          sudo systemctl restart docker
+          sleep 3
+          time timeout 900 docker pull -q registry.red-soft.ru/ubi8/ubi:latest 2>&1 || echo "DAEMON-PULL-FAILED rc=$?"
 
       - name: Inspect the RED OS image
         run: |
+          if ! docker image inspect registry.red-soft.ru/ubi8/ubi:latest >/dev/null 2>&1; then
+            if test -s /tmp/redos8.tar; then
+              docker load -i /tmp/redos8.tar 2>&1 | tail -2
+            fi
+          fi
           docker image inspect --format 'size={{.Size}} created={{.Created}}' registry.red-soft.ru/ubi8/ubi:latest 2>&1 || true
-          timeout 300 docker run --rm --platform linux/amd64 registry.red-soft.ru/ubi8/ubi:latest bash -c '
-            cat /etc/os-release | head -3
-            rpm -q glibc
-            rpm -q rpm
+          timeout 600 docker run --rm --platform linux/amd64 registry.red-soft.ru/ubi8/ubi:latest bash -c '
+            head -3 /etc/os-release
+            rpm -q glibc rpm
             ls /etc/yum.repos.d/ 2>/dev/null
-            timeout 180 dnf -y install rpm-build 2>&1 | tail -15
+            grep -rhoE "https?://[a-z0-9./-]+" /etc/yum.repos.d/ 2>/dev/null | sort -u | head
+            time timeout 300 dnf -y install rpm-build 2>&1 | tail -8
             rpmbuild --version 2>&1
-            timeout 60 dnf makecache 2>&1 | tail -5
           ' || echo "INSPECT-FAILED rc=$?"
 
-      - name: ALT Linux mirror throughput
+      - name: ALT Linux repository sources and throughput
         run: |
-          for base in \
-            http://ftp.altlinux.org/pub/distributions/ALTLinux \
-            https://mirror.yandex.ru/altlinux \
-            https://ftp.altlinux.org/pub/distributions/ALTLinux; do
-            url="$base/p11/branch/x86_64/classic/pkglist.xz"
+          docker pull -q docker.io/library/alt:p11 >/dev/null 2>&1 || true
+          docker run --rm docker.io/library/alt:p11 sh -c 'cat /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null' || true
+          for url in \
+            "http://ftp.altlinux.org/pub/distributions/ALTLinux/p11/branch/x86_64/base/release" \
+            "https://mirror.yandex.ru/altlinux/p11/branch/x86_64/base/release" ; do
             echo "== $url =="
-            timeout 45 curl -sS -o /dev/null -w 'http=%{http_code} bytes=%{size_download} speed=%{speed_download}B/s time=%{time_total}s\n' \
-              --max-time 40 "$url" 2>&1 || echo "failed rc=$?"
+            timeout 40 curl -sS -o /dev/null -w 'http=%{http_code} bytes=%{size_download} speed=%{speed_download}B/s time=%{time_total}s\n' --max-time 35 "$url" 2>&1 || echo "failed rc=$?"
           done
-
-      - name: Ubuntu docker daemon storage
-        run: docker info --format 'driver={{.Driver}} root={{.DockerRootDir}}'
